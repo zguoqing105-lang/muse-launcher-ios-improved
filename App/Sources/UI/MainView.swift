@@ -53,6 +53,12 @@ struct MainView: View {
         .sheet(isPresented: $isSetupGuidePresented) {
             SetupGuideSheet(vm: vm)
         }
+        .sheet(isPresented: $vm.isHealthSheetPresented) {
+            AccountHealthSheet(vm: vm)
+        }
+        .sheet(isPresented: $vm.isGroupChatPresented) {
+            GroupChatSheet(vm: vm)
+        }
         .sheet(isPresented: $vm.isMergedPoolSheetPresented) {
             MergedPoolSheet(vm: vm)
         }
@@ -185,6 +191,26 @@ struct MainView: View {
             Divider().background(palette.line)
 
             VStack(spacing: 10) {
+                Button {
+                    vm.isHealthSheetPresented = true
+                } label: {
+                    Image(systemName: "heart.text.square")
+                        .font(.system(size: 17))
+                        .foregroundStyle(palette.iconPrimary)
+                        .frame(width: 36, height: 32)
+                }
+                .accessibilityLabel(l10n.healthTitle)
+
+                Button {
+                    vm.isGroupChatPresented = true
+                } label: {
+                    Image(systemName: "person.3.fill")
+                        .font(.system(size: 16))
+                        .foregroundStyle(palette.iconPrimary)
+                        .frame(width: 36, height: 32)
+                }
+                .accessibilityLabel(l10n.groupChatTitle)
+
                 Button {
                     vm.toggleDarkMode()
                 } label: {
@@ -562,9 +588,17 @@ struct MainView: View {
             // Bottom Extended Tools, Global Settings & Footnote
             VStack(spacing: 8) {
                 HStack(spacing: 6) {
+                    drawerToolPill(icon: "heart.text.square", title: l10n.healthShortTitle) {
+                        vm.isHealthSheetPresented = true
+                    }
+                    drawerToolPill(icon: "person.3.fill", title: l10n.groupChatShortTitle) {
+                        vm.isGroupChatPresented = true
+                    }
                     drawerToolPill(icon: "link", title: l10n.mergedPoolsTitle) {
                         vm.isMergedPoolSheetPresented = true
                     }
+                }
+                HStack(spacing: 6) {
                     drawerToolPill(icon: "puzzlepiece.extension", title: l10n.pluginsTitle) {
                         vm.isPluginsSheetPresented = true
                     }
@@ -693,7 +727,7 @@ struct MainView: View {
             .frame(maxWidth: .infinity)
             .padding(.vertical, 7)
             .background(palette.cardBg)
-            .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
         .buttonStyle(.plain)
     }
@@ -737,6 +771,18 @@ struct MainView: View {
                             .lineLimit(1)
                     }
                 }
+
+                if let stats = vm.quotaStats(for: acct.id), stats.weeklyPercentUsed >= 0 {
+                    QuotaBarView(
+                        percentUsed: min(100, stats.weeklyPercentUsed),
+                        resetDate: stats.weeklyResetAtMs > 0
+                            ? Date(timeIntervalSince1970: Double(stats.weeklyResetAtMs) / 1000)
+                            : nil,
+                        palette: palette,
+                        zh: l10n.zh,
+                        compact: true
+                    )
+                }
             }
 
             Spacer(minLength: 4)
@@ -763,10 +809,15 @@ struct MainView: View {
             .buttonStyle(.plain)
             .accessibilityLabel("\(l10n.deleteAccountTitle): \(acct.name)")
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
         .background(isActive ? palette.rowActive : palette.cardBg)
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .strokeBorder(isActive ? palette.blue.opacity(0.35) : palette.cardStroke, lineWidth: 0.8)
+        )
+        .shadow(color: palette.cardShadow, radius: 8, y: 2)
         .contentShape(Rectangle())
         .onTapGesture {
             vm.selectAccount(id: acct.id)

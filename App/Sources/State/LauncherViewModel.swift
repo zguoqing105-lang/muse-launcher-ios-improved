@@ -12,6 +12,7 @@ final class LauncherViewModel: ObservableObject {
     private static let keyKeepAwake = "muse_keep_awake"
     private static let keyAutoApprove = "muse_auto_approve_level"
     private static let keyTaskBoardEnabled = "muse_task_board_enabled"
+    private static let keyNotificationsEnabled = "muse_notifications_enabled"
 
     let store: AccountsStore
     let webPool: WebViewPoolManager
@@ -39,6 +40,12 @@ final class LauncherViewModel: ObservableObject {
     @Published var keepScreenAwake: Bool
     @Published var autoApproveLevel: AutoApproveLevel
     @Published var taskBoardEnabled: Bool
+    @Published var notificationsEnabled: Bool
+    @Published var isHealthSheetPresented: Bool = false
+    @Published var isGroupChatPresented: Bool = false
+    /// Accounts currently sending a group-chat turn; pool auto-handoff is
+    /// suppressed for these so a quota signal cannot switch accounts mid-send.
+    private(set) var groupChatAccountIds: Set<Int64> = []
     @Published var taskSnapshot: TaskBoardStore.Snapshot = TaskBoardStore.Snapshot(tasks: [], runningCount: 0, needsReviewCount: 0, completedCount: 0)
     @Published var mergedPools: [MergedPoolStore.MergedAccountPool] = []
     @Published var pendingBalanceApprovalPool: MergedPoolStore.MergedAccountPool?
@@ -104,6 +111,10 @@ final class LauncherViewModel: ObservableObject {
         self.keepScreenAwake = defaults.bool(forKey: Self.keyKeepAwake)
         self.autoApproveLevel = AutoApproveLevel.clamped(defaults.integer(forKey: Self.keyAutoApprove))
         self.taskBoardEnabled = defaults.bool(forKey: Self.keyTaskBoardEnabled)
+        // Default ON; permission itself is only requested from Settings, never at launch.
+        self.notificationsEnabled = defaults.object(forKey: Self.keyNotificationsEnabled) == nil
+            ? true
+            : defaults.bool(forKey: Self.keyNotificationsEnabled)
 
         self.webPool.delegate = self
         self.webPool.protectedAccountIdsProvider = { [weak self] in
@@ -112,6 +123,8 @@ final class LauncherViewModel: ObservableObject {
         self.webPool.setDarkMode(isDarkMode)
         self.webPool.setAutoApproveLevel(autoApproveLevel)
         self.webPool.setTaskBoardEnabled(taskBoardEnabled)
+        // Task probe also feeds notifications, so it runs when either feature is on.
+        self.webPool.setTaskProbeEnabled(taskBoardEnabled || notificationsEnabled)
         UIApplication.shared.isIdleTimerDisabled = keepScreenAwake
 
         syncFromStore()
@@ -224,10 +237,42 @@ final class LauncherViewModel: ObservableObject {
         taskBoardEnabled = enabled
         UserDefaults.standard.set(enabled, forKey: Self.keyTaskBoardEnabled)
         webPool.setTaskBoardEnabled(enabled)
+        webPool.setTaskProbeEnabled(enabled || notificationsEnabled)
         if !enabled {
             taskBoard.clearAll()
             taskSnapshot = taskBoard.snapshot()
         }
+    }
+
+    func setNotificationsEnabled(_ enabled: Bool) {
+        notificationsEnabled = enabled
+        UserDefaults.standard.set(enabled, forKey: Self.keyNotificationsEnabled)
+        webPool.setTaskProbeEnabled(taskBoardEnabled || enabled)
+        if enabled {
+            Task { await NotificationManager.shared.requestAuthorization() }
+        }
+    }
+
+    /// Freshest merged-pool quota stats for an account, or nil when never checked.
+    func quotaStats(for accountId: Int64) -> MergedPoolStore.PoolMemberStats? {
+        var best: MergedPoolStore.PoolMemberStats?
+        for pool in mergedPoolStore.pools where pool.memberAccountIds.contains(accountId) {
+            guard let stats = pool.memberStats[String(accountId)] else { continue }
+            if best == nil || stats.quotaCheckedAtMs > (best?.quotaCheckedAtMs ?? 0) {
+                best = stats
+            }
+        }
+        return best
+    }
+
+    private func accountName(for accountId: Int64) -> String {
+        accounts.first(where: { $0.id == accountId })?.name ?? (l10n.zh ? "账号" : "Account")
+    }
+
+    /// True when the user is already looking at this account in the foreground,
+    /// in which case a banner would only be noise.
+    private func isViewingAccount(_ accountId: Int64) -> Bool {
+        accountId == activeAccountId && UIApplication.shared.applicationState == .active
     }
 
     func openTask(_ brief: TaskBoardStore.TaskBrief) {
@@ -524,6 +569,64 @@ final class LauncherViewModel: ObservableObject {
         }
     }
 
+    // MARK: - Group Chat (phase 2, reuses the text channel)
+
+    /// Sends one prompt to one account through the existing side-chat text
+    /// channel (injected composer send + DOM reply capture with streaming
+    /// deltas). Returns the request id for cancellation. Each group-chat
+    /// round uses a fresh side chat so accounts never see each other's turns.
+    @discardableResult
+    func sendGroupChatMessage(
+        accountId: Int64,
+        prompt: String,
+        onChunk: @escaping (String) -> Void,
+        completion: @escaping (Result<String, Error>) -> Void
+    ) -> String {
+        let requestId = "groupchat-\(UUID().uuidString)"
+        groupChatAccountIds.insert(accountId)
+        enqueueTextChannelRequest(
+            requestId: requestId,
+            accountId: accountId,
+            prompt: prompt,
+            newChat: true,
+            stopMarker: "",
+            ownerTag: "groupchat",
+            onChunk: onChunk,
+            completion: { [weak self] result in
+                self?.groupChatAccountIds.remove(accountId)
+                completion(result)
+            }
+        )
+        return requestId
+    }
+
+    func cancelGroupChatRequest(_ requestId: String) {
+        guard let target = textChannelRouter.findRequest(requestId),
+              target.ownerTag == "groupchat" else { return }
+        let res = textChannelRouter.cancelRequest(requestId)
+        if res.wasActive, let c = res.cancelled {
+            stopFuelOnAccount(c.accountId)
+        }
+        if let c = res.cancelled {
+            groupChatAccountIds.remove(c.accountId)
+            textChannelCallbacks.removeValue(forKey: c.requestId)?
+                .completion(.failure(Self.fuelError("Cancelled", code: "CANCELLED")))
+        }
+        if let next = res.nextToStart {
+            startTextChannelRequest(next)
+        }
+    }
+
+    /// Pins group-chat accounts so LRU eviction cannot kill their WebViews
+    /// while a round is queued or running.
+    func pinGroupChatAccounts(_ accountIds: [Int64]) {
+        textChannelRouter.pinAccounts(ownerTag: "groupchat", accountIds: accountIds)
+    }
+
+    func releaseGroupChatPins() {
+        textChannelRouter.releasePins(ownerTag: "groupchat")
+    }
+
     private func stopFuelOnAccount(_ accountId: Int64) {
         pendingFuelNavAccountIds.remove(accountId)
         fuelNavWatchdogs.removeValue(forKey: accountId)?.cancel()
@@ -696,9 +799,23 @@ final class LauncherViewModel: ObservableObject {
 extension LauncherViewModel: WebViewPoolDelegate {
 
     func webPool(_ pool: WebViewPoolManager, didUpdateLoginState logged: Bool, for accountId: Int64) {
+        let wasLogged = accounts.first(where: { $0.id == accountId })?.logged ?? false
         store.setLogged(logged, for: accountId)
         if let idx = accounts.firstIndex(where: { $0.id == accountId }) {
             accounts[idx].logged = logged
+        }
+        // Only notify on a real logged-in -> logged-out transition observed this session,
+        // never for accounts that simply start out signed out.
+        if notificationsEnabled, wasLogged, !logged, !isViewingAccount(accountId) {
+            NotificationManager.shared.notify(
+                title: l10n.zh ? "登录已失效" : "Session Expired",
+                body: l10n.zh
+                    ? "「\(accountName(for: accountId))」需要重新登录，点击打开该账号。"
+                    : "\"\(accountName(for: accountId))\" needs to sign in again. Tap to open it.",
+                accountId: accountId,
+                throttleKey: "login-expired-\(accountId)",
+                throttleInterval: 30 * 60
+            )
         }
     }
 
@@ -735,21 +852,64 @@ extension LauncherViewModel: WebViewPoolDelegate {
     }
 
     func webPool(_ pool: WebViewPoolManager, didReceiveTaskEvent rawJson: String, for accountId: Int64) {
-        guard taskBoardEnabled, let ev = TaskBoardStore.parseEventJson(rawJson) else { return }
-        if taskBoard.ingestEvent(accountId: accountId, event: ev) {
+        guard let ev = TaskBoardStore.parseEventJson(rawJson) else { return }
+        if taskBoardEnabled, taskBoard.ingestEvent(accountId: accountId, event: ev) {
             taskSnapshot = taskBoard.snapshot()
+        }
+        guard notificationsEnabled, !isViewingAccount(accountId) else { return }
+        let name = accountName(for: accountId)
+        switch ev.type {
+        case "needs_review", "review":
+            NotificationManager.shared.notify(
+                title: l10n.zh ? "待审批" : "Approval Needed",
+                body: l10n.zh
+                    ? "「\(name)」有操作等待你审批，点击查看。"
+                    : "\"\(name)\" is waiting for your approval. Tap to review.",
+                accountId: accountId,
+                throttleKey: "task-review-\(accountId)-\(ev.url)",
+                throttleInterval: 5 * 60
+            )
+        case "completed", "done":
+            NotificationManager.shared.notify(
+                title: l10n.zh ? "任务完成" : "Task Completed",
+                body: l10n.zh
+                    ? "「\(name)」的任务已完成，点击查看结果。"
+                    : "A task on \"\(name)\" finished. Tap to see the result.",
+                accountId: accountId,
+                throttleKey: "task-done-\(accountId)-\(ev.url)",
+                throttleInterval: 5 * 60
+            )
+        default:
+            break
         }
     }
 
     func webPool(_ pool: WebViewPoolManager, didReceivePoolSignal detail: String, url: String, for accountId: Int64) {
-        guard let matched = mergedPoolStore.pools.first(where: { $0.memberAccountIds.contains(accountId) }),
-              matched.autoHandoffOnQuota else { return }
+        // Quota-exhausted alert fires regardless of workgroup auto-handoff settings.
+        if notificationsEnabled, !isViewingAccount(accountId) {
+            NotificationManager.shared.notify(
+                title: l10n.zh ? "周额已耗尽" : "Weekly Quota Exhausted",
+                body: l10n.zh
+                    ? "「\(accountName(for: accountId))」周额已用完，点击切换账号或查看健康状态。"
+                    : "\"\(accountName(for: accountId))\" used up its weekly quota. Tap to switch accounts.",
+                accountId: accountId,
+                throttleKey: "quota-exhausted-\(accountId)",
+                throttleInterval: 60 * 60
+            )
+        }
+        guard let matched = mergedPoolStore.pools.first(where: { $0.memberAccountIds.contains(accountId) }) else { return }
         mergedPoolStore.updateMemberQuota(
             poolId: matched.id,
             accountId: accountId,
             weeklyPercentUsed: 100,
             weeklyQuotaStatus: "EXHAUSTED"
         )
+        // During a group-chat round, never auto-switch accounts or pop the
+        // balance confirmation; the quota stats above are still recorded.
+        guard matched.autoHandoffOnQuota, !groupChatAccountIds.contains(accountId) else {
+            refreshExtendedStores()
+            return
+        }
         let decision = mergedPoolStore.evaluateQuotaDecision(poolId: matched.id)
         switch decision.action {
         case .switchWeekly, .switchBalance:

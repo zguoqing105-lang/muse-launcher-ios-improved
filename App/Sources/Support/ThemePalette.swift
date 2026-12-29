@@ -22,6 +22,25 @@ struct ThemePalette {
     var tileBg: Color { isDark ? Color(hex: 0x252932) : Color(hex: 0xEBF1FA) }
     var deleteRed: Color { isDark ? Color(hex: 0xC93B44) : Color(hex: 0xD63B46) }
     var fabBg: Color { isDark ? Color(hex: 0x1A1F2A).opacity(0.94) : Color.white.opacity(0.96) }
+    // Muse-style soft accents (phase 1 UI polish)
+    var warning: Color { isDark ? Color(hex: 0xFF9F0A) : Color(hex: 0xE07B00) }
+    var accentSoft: Color { blue.opacity(isDark ? 0.18 : 0.12) }
+    var cardShadow: Color { Color.black.opacity(isDark ? 0.28 : 0.07) }
+    var cardStroke: Color { line.opacity(isDark ? 0.7 : 0.55) }
+}
+
+extension View {
+    /// Muse-style card: continuous rounded corners, hairline stroke, soft shadow.
+    func museCard(_ palette: ThemePalette, radius: CGFloat = 16) -> some View {
+        self
+            .background(palette.cardBg)
+            .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: radius, style: .continuous)
+                    .strokeBorder(palette.cardStroke, lineWidth: 0.8)
+            )
+            .shadow(color: palette.cardShadow, radius: 10, y: 3)
+    }
 }
 
 extension Color {
@@ -142,4 +161,67 @@ struct L10n {
     var mergedPoolsTitle: String { zh ? "合并工作组" : "Merged Workgroups" }
     var pluginsTitle: String { zh ? "扩展插件" : "Plugins" }
     var sharedSpaceTitle: String { zh ? "共享空间" : "Shared Space" }
+
+    // Account health & notifications (phase 1)
+    var healthTitle: String { zh ? "账号健康" : "Account Health" }
+    var healthShortTitle: String { zh ? "健康" : "Health" }
+    var healthGood: String { zh ? "正常" : "Healthy" }
+    var healthAttention: String { zh ? "注意" : "Attention" }
+    var healthBad: String { zh ? "失效" : "Action Needed" }
+    var weeklyQuotaLabel: String { zh ? "周额用量" : "Weekly Quota" }
+    var quotaExhaustedLabel: String { zh ? "周额已耗尽，等待重置或使用余额" : "Weekly quota exhausted; wait for reset or use balance" }
+    var quotaUnknownLabel: String { zh ? "额度未检测（加入合并工作组后自动统计）" : "Quota not checked yet (join a workgroup to track)" }
+    var proxyConfiguredLabel: String { zh ? "独立代理已配置" : "Per-account proxy configured" }
+    var proxySystemLabel: String { zh ? "跟随系统网络 / VPN" : "Following system network / VPN" }
+    var healthFootnote: String { zh ? "点任意账号卡片即可切换到该账号。额度数据来自合并工作组统计，未检测时不显示。" : "Tap a card to switch to that account. Quota data comes from workgroup tracking and is hidden until checked." }
+    var notificationsSection: String { zh ? "账号通知" : "Account Notifications" }
+    var notificationsLabel: String { zh ? "登录失效 / 额度 / 任务提醒" : "Login, quota & task alerts" }
+    var notificationsSub: String { zh ? "标注账号名，点击通知直达该账号" : "Labeled by account; tap to open that account" }
+    var notificationPermissionButton: String { zh ? "开启通知权限" : "Enable Notification Permission" }
+    var notificationPermissionDenied: String { zh ? "通知权限已被拒绝，请到系统设置里开启" : "Notification permission denied; enable it in iOS Settings" }
+    var notificationTestButton: String { zh ? "发送测试通知" : "Send Test Notification" }
+    var openHealthButton: String { zh ? "查看账号健康" : "View Account Health" }
+
+    // AI group chat (phase 2)
+    var groupChatTitle: String { zh ? "AI 群聊" : "AI Group Chat" }
+    var groupChatShortTitle: String { zh ? "群聊" : "Group" }
+    var groupChatSub: String { zh ? "同一问题同时问多个账号，并排对比回复" : "Ask several accounts at once and compare replies" }
+    var groupChatSelectAccounts: String { zh ? "选择账号（至少 2 个已登录）" : "Select accounts (at least 2 signed in)" }
+    var groupChatPromptPlaceholder: String { zh ? "输入要群发的问题…" : "Type a question for all selected accounts…" }
+    var groupChatSend: String { zh ? "群发" : "Send to All" }
+    var groupChatStop: String { zh ? "停止" : "Stop" }
+    var groupChatWaiting: String { zh ? "等待中" : "Waiting" }
+    var groupChatGenerating: String { zh ? "生成中" : "Generating" }
+    var groupChatDone: String { zh ? "完成" : "Done" }
+    var groupChatFailed: String { zh ? "失败" : "Failed" }
+    var groupChatTimeout: String { zh ? "超时" : "Timed Out" }
+    var groupChatRetry: String { zh ? "重试" : "Retry" }
+    var groupChatCopyReply: String { zh ? "复制回复" : "Copy Reply" }
+    var groupChatOpenAccount: String { zh ? "打开账号" : "Open Account" }
+    var groupChatNoReplyYet: String { zh ? "还没有回复，可打开该账号查看" : "No reply captured yet; open the account to check" }
+    var groupChatNeedTwo: String { zh ? "至少选择 2 个已登录账号" : "Select at least 2 signed-in accounts" }
+    var groupChatHistory: String { zh ? "历史记录" : "History" }
+    var groupChatNoHistory: String { zh ? "暂无群聊记录" : "No group chat history yet" }
+    var groupChatClearHistory: String { zh ? "清空历史" : "Clear History" }
+    var groupChatFootnote: String { zh ? "每个账号在独立旁聊中回答，互不影响；最多同时运行 2 个，单个超时 120 秒。" : "Each account answers in its own side chat. Up to 2 run at once; each times out after 120s." }
+
+    // AI group chat modes (phase 3)
+    var groupModeParallel: String { zh ? "并行" : "Parallel" }
+    var groupModeRelay: String { zh ? "接力" : "Relay" }
+    var groupModeReview: String { zh ? "评审" : "Review" }
+    var groupModeCommander: String { zh ? "指挥官" : "Commander" }
+    func groupModeDesc(_ mode: String) -> String {
+        switch mode {
+        case "relay": return zh ? "账号按顺序接力，后一个补充完善前一个的回答" : "Accounts take turns; each improves the previous answer"
+        case "review": return zh ? "全部账号先回答，再由评审账号综合结论" : "All accounts answer, then a reviewer synthesizes"
+        case "commander": return zh ? "指挥官拆解任务，分发执行后汇总" : "Commander splits the task, others execute, then summary"
+        default: return zh ? "同一问题同时问多个账号，并排对比回复" : "Ask several accounts at once and compare replies"
+        }
+    }
+    var groupReviewerLabel: String { zh ? "评审账号" : "Reviewer" }
+    var groupCommanderLabel: String { zh ? "指挥官账号" : "Commander" }
+    var groupFinalBadge: String { zh ? "最终" : "Final" }
+    var groupSkippedNote: String { zh ? "该棒失败，已跳过继续接力" : "This leg failed; skipped and relay continued" }
+    var groupParseFailedNote: String { zh ? "任务拆解解析失败，已降级为并行回答" : "Task split parsing failed; fell back to parallel answers" }
+    var groupReviewFailedNote: String { zh ? "评审失败，仅显示第一轮回答" : "Review failed; showing first-round answers only" }
 }

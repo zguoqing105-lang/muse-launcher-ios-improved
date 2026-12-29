@@ -21,6 +21,8 @@ struct GlobalSettingsSheet: View {
     @State private var showCredImportPasswordPrompt: Bool = false
     @State private var showCredExportPasswordPrompt: Bool = false
     @State private var isSetupGuidePresented: Bool = false
+    @State private var isHealthPresented: Bool = false
+    @ObservedObject private var notifications = NotificationManager.shared
 
     private var l10n: L10n { vm.l10n }
     private var palette: ThemePalette { vm.palette }
@@ -53,6 +55,48 @@ struct GlobalSettingsSheet: View {
                         get: { vm.taskBoardEnabled },
                         set: { vm.setTaskBoardEnabled($0) }
                     ))
+                }
+
+                Section(l10n.notificationsSection) {
+                    Toggle(isOn: Binding(
+                        get: { vm.notificationsEnabled },
+                        set: { vm.setNotificationsEnabled($0) }
+                    )) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(l10n.notificationsLabel)
+                            Text(l10n.notificationsSub)
+                                .font(.caption)
+                                .foregroundStyle(palette.textMuted)
+                        }
+                    }
+
+                    if vm.notificationsEnabled && !notifications.isAuthorized {
+                        if notifications.authorizationStatus == .denied {
+                            Text(l10n.notificationPermissionDenied)
+                                .font(.caption)
+                                .foregroundStyle(palette.warning)
+                        } else {
+                            Button {
+                                Task { await notifications.requestAuthorization() }
+                            } label: {
+                                Label(l10n.notificationPermissionButton, systemImage: "bell.badge")
+                            }
+                        }
+                    }
+
+                    if vm.notificationsEnabled && notifications.isAuthorized {
+                        Button {
+                            notifications.sendTestNotification(zh: l10n.zh)
+                        } label: {
+                            Label(l10n.notificationTestButton, systemImage: "bell")
+                        }
+                    }
+
+                    Button {
+                        isHealthPresented = true
+                    } label: {
+                        Label(l10n.openHealthButton, systemImage: "heart.text.square")
+                    }
                 }
 
                 Section(l10n.autoApproveSection) {
@@ -177,6 +221,12 @@ struct GlobalSettingsSheet: View {
             }
             .sheet(isPresented: $isSetupGuidePresented) {
                 SetupGuideSheet(vm: vm)
+            }
+            .sheet(isPresented: $isHealthPresented) {
+                AccountHealthSheet(vm: vm)
+            }
+            .onAppear {
+                notifications.refreshAuthorizationStatus()
             }
             .fileExporter(
                 isPresented: $isExporting,

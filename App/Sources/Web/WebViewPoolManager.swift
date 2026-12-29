@@ -70,6 +70,8 @@ final class WebViewPoolManager: NSObject {
     private var isDarkMode: Bool = true
     private var autoApproveLevel: AutoApproveLevel = .off
     private var taskBoardEnabled: Bool = false
+    /// Probe runs when the task board OR notifications need task events.
+    private var taskProbeEnabled: Bool = false
 
     init(secretStore: SecretStoring? = nil) {
         let capacity = ResourcePolicy.recommendedWebViewCapacity(totalMemBytes: ProcessInfo.processInfo.physicalMemory)
@@ -106,6 +108,10 @@ final class WebViewPoolManager: NSObject {
 
     func setTaskBoardEnabled(_ enabled: Bool) {
         taskBoardEnabled = enabled
+    }
+
+    func setTaskProbeEnabled(_ enabled: Bool) {
+        taskProbeEnabled = enabled
         let js = TaskProbeHelper.buildSyncScript(enabled: enabled)
         for (_, session) in registry.snapshot() {
             session.webView.evaluateJavaScript(js, completionHandler: nil)
@@ -304,6 +310,12 @@ final class WebViewPoolManager: NSObject {
             injectionTime: .atDocumentStart,
             forMainFrameOnly: true
         ))
+        // Restore long-press text selection / copy (phase 1).
+        ucc.addUserScript(WKUserScript(
+            source: Self.textSelectionFixScript,
+            injectionTime: .atDocumentEnd,
+            forMainFrameOnly: true
+        ))
         let weakBridge = WeakScriptMessageHandler(delegate: self)
         ucc.add(weakBridge, name: Self.downloadBridgeName)
         ucc.add(weakBridge, name: TaskProbeHelper.messageHandlerName)
@@ -319,6 +331,7 @@ final class WebViewPoolManager: NSObject {
         webView.navigationDelegate = self
         webView.uiDelegate = self
         webView.allowsBackForwardNavigationGestures = true
+        webView.allowsLinkPreview = true
         webView.isOpaque = false
         webView.backgroundColor = .clear
         webView.scrollView.backgroundColor = .clear
@@ -605,6 +618,32 @@ final class WebViewPoolManager: NSObject {
         }
     }
 
+    /// Re-enables long-press text selection so a single sentence can be copied.
+    /// Scoped to text-bearing elements only; inputs, buttons and interactive controls
+    /// keep their native behavior. Idempotent and fully guarded: any failure is silent.
+    static let textSelectionFixScript = """
+    (function(){
+      try {
+        var ID = 'muse-text-selection-fix';
+        if (document.getElementById(ID)) return;
+        var style = document.createElement('style');
+        style.id = ID;
+        style.textContent = [
+          'p, span, div, li, td, th, pre, code, blockquote, article, section,',
+          'h1, h2, h3, h4, h5, h6, a, label, dd, dt, figcaption {',
+          '  -webkit-user-select: text !important;',
+          '  user-select: text !important;',
+          '  -webkit-touch-callout: default !important;',
+          '}',
+          'input, textarea, select, button, [contenteditable="true"] {',
+          '  -webkit-touch-callout: default !important;',
+          '}'
+        ].join('\\n');
+        (document.head || document.documentElement).appendChild(style);
+      } catch (e) {}
+    })();
+    """
+
     /// Lightweight script to intercept `<a download>` clicks on `blob:` / `data:` URLs and stream base64 to Swift.
     private static let blobDownloadHelperScript = """
     (function(){
@@ -691,9 +730,11 @@ extension WebViewPoolManager: WKNavigationDelegate {
             if autoApproveLevel != .off {
                 webView.evaluateJavaScript(AutoApproveHelper.buildSyncScript(level: autoApproveLevel), completionHandler: nil)
             }
-            if taskBoardEnabled {
+            if taskProbeEnabled {
                 webView.evaluateJavaScript(TaskProbeHelper.buildStartScript(), completionHandler: nil)
             }
+            // Re-apply text-selection fix after SPA navigations (idempotent).
+            webView.evaluateJavaScript(Self.textSelectionFixScript, completionHandler: nil)
         }
         if let session = registry.peek(acctId) {
             session.consecutiveTerminationReloads = 0
