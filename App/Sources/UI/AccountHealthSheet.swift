@@ -62,7 +62,7 @@ struct QuotaBarView: View {
     private var barColor: Color {
         if percentUsed >= 100 { return palette.deleteRed }
         if percentUsed >= 85 { return palette.warning }
-        return palette.blue
+        return palette.green
     }
 
     var body: some View {

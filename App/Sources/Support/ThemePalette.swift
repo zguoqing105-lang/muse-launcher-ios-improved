@@ -170,10 +170,14 @@ struct L10n {
     var healthBad: String { zh ? "失效" : "Action Needed" }
     var weeklyQuotaLabel: String { zh ? "周额用量" : "Weekly Quota" }
     var quotaExhaustedLabel: String { zh ? "周额已耗尽，等待重置或使用余额" : "Weekly quota exhausted; wait for reset or use balance" }
-    var quotaUnknownLabel: String { zh ? "额度未检测（加入合并工作组后自动统计）" : "Quota not checked yet (join a workgroup to track)" }
+    var quotaUnknownLabel: String { zh ? "额度未检测（打开该账号后自动探测）" : "Quota not checked yet (open the account to probe)" }
+    var quotaUnknownShort: String { zh ? "额度未检测" : "Quota not checked" }
+    var platformBadge: String { zh ? "Muse · 网页" : "Muse · Web" }
+    var openConversationHint: String { zh ? "点击打开会话" : "Tap to open" }
+    var copySelection: String { zh ? "复制选中文字" : "Copy Selection" }
     var proxyConfiguredLabel: String { zh ? "独立代理已配置" : "Per-account proxy configured" }
     var proxySystemLabel: String { zh ? "跟随系统网络 / VPN" : "Following system network / VPN" }
-    var healthFootnote: String { zh ? "点任意账号卡片即可切换到该账号。额度数据来自合并工作组统计，未检测时不显示。" : "Tap a card to switch to that account. Quota data comes from workgroup tracking and is hidden until checked." }
+    var healthFootnote: String { zh ? "点任意账号卡片即可切换到该账号。额度打开账号后自动探测，未检测时不显示。" : "Tap a card to switch to that account. Quota is probed after opening an account and hidden until checked." }
     var notificationsSection: String { zh ? "账号通知" : "Account Notifications" }
     var notificationsLabel: String { zh ? "登录失效 / 额度 / 任务提醒" : "Login, quota & task alerts" }
     var notificationsSub: String { zh ? "标注账号名，点击通知直达该账号" : "Labeled by account; tap to open that account" }

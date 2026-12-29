@@ -13,6 +13,7 @@ final class LauncherViewModel: ObservableObject {
     private static let keyAutoApprove = "muse_auto_approve_level"
     private static let keyTaskBoardEnabled = "muse_task_board_enabled"
     private static let keyNotificationsEnabled = "muse_notifications_enabled"
+    private static let keyQuotaByAccount = "muse_quota_by_account_v1"
 
     let store: AccountsStore
     let webPool: WebViewPoolManager
@@ -68,6 +69,13 @@ final class LauncherViewModel: ObservableObject {
     @Published var latestRelease: AppReleaseInfo?
     @Published var isCheckingUpdate: Bool = false
     @Published var updateMessage: String?
+    /// Per-account quota from active/passive probing (ordinary accounts included).
+    @Published var quotaByAccount: [Int64: MergedPoolStore.PoolMemberStats] = [:]
+    /// Currently selected web text on the active account (copy-button fallback).
+    @Published var selectedWebText: String = ""
+    @Published var copyToastVisible: Bool = false
+    private var lastQuotaProbeAt: [Int64: Date] = [:]
+    private var quotaRefreshTask: Task<Void, Never>?
 
     var palette: ThemePalette { ThemePalette(isDark: isDarkMode) }
     var l10n: L10n { L10n(language: language) }
@@ -127,8 +135,15 @@ final class LauncherViewModel: ObservableObject {
         self.webPool.setTaskProbeEnabled(taskBoardEnabled || notificationsEnabled)
         UIApplication.shared.isIdleTimerDisabled = keepScreenAwake
 
+        if let data = defaults.data(forKey: Self.keyQuotaByAccount),
+           let decoded = try? JSONDecoder().decode([String: MergedPoolStore.PoolMemberStats].self, from: data) {
+            self.quotaByAccount = Dictionary(uniqueKeysWithValues: decoded.compactMap { k, v in
+                Int64(k).map { ($0, v) }
+            })
+        }
         syncFromStore()
         refreshExtendedStores()
+        startQuotaRefreshLoop()
         if let first = activeAccount ?? accounts.first {
             selectAccount(id: first.id)
         }
@@ -156,6 +171,52 @@ final class LauncherViewModel: ObservableObject {
         activeWebView = wv
         isShowingExternalPage = MuseUrlHelper.isExternalPage(wv.url?.absoluteString)
         loadProgress = wv.estimatedProgress
+        selectedWebText = ""
+        probeQuotaIfStale(accountId: id)
+    }
+
+    /// Probes quota at most every 5 minutes per account; only existing sessions.
+    func probeQuotaIfStale(accountId: Int64, force: Bool = false) {
+        guard accounts.first(where: { $0.id == accountId })?.logged == true else { return }
+        let now = Date()
+        if !force, let last = lastQuotaProbeAt[accountId], now.timeIntervalSince(last) < 300 { return }
+        lastQuotaProbeAt[accountId] = now
+        // Slight delay so SPA data/network settles after navigation/switch.
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            guard !Task.isCancelled else { return }
+            self?.webPool.probeQuota(accountId: accountId)
+        }
+    }
+
+    func probeAllQuotas(force: Bool = false) {
+        for acct in accounts where acct.logged {
+            probeQuotaIfStale(accountId: acct.id, force: force)
+        }
+    }
+
+    private func startQuotaRefreshLoop() {
+        quotaRefreshTask?.cancel()
+        quotaRefreshTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 600_000_000_000) // 10 min
+                guard !Task.isCancelled, let self else { return }
+                if UIApplication.shared.applicationState == .active {
+                    self.probeAllQuotas()
+                }
+            }
+        }
+    }
+
+    func copySelectedWebText() {
+        let text = selectedWebText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        UIPasteboard.general.string = text
+        copyToastVisible = true
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 1_600_000_000)
+            self?.copyToastVisible = false
+        }
     }
 
     func saveAccountConfig(_ updated: Account, newAvatarImage: UIImage?, removeAvatarImage: Bool) {
@@ -179,6 +240,8 @@ final class LauncherViewModel: ObservableObject {
 
     func deleteAccount(id: Int64) {
         avatarStore.deleteImage(for: id)
+        quotaByAccount.removeValue(forKey: id)
+        persistQuotaByAccount()
         webPool.wipeAccountData(accountId: id)
         store.deleteAccount(id: id)
         syncFromStore()
@@ -253,9 +316,9 @@ final class LauncherViewModel: ObservableObject {
         }
     }
 
-    /// Freshest merged-pool quota stats for an account, or nil when never checked.
+    /// Freshest quota stats for an account (probe store or merged pool), or nil.
     func quotaStats(for accountId: Int64) -> MergedPoolStore.PoolMemberStats? {
-        var best: MergedPoolStore.PoolMemberStats?
+        var best = quotaByAccount[accountId]
         for pool in mergedPoolStore.pools where pool.memberAccountIds.contains(accountId) {
             guard let stats = pool.memberStats[String(accountId)] else { continue }
             if best == nil || stats.quotaCheckedAtMs > (best?.quotaCheckedAtMs ?? 0) {
@@ -263,6 +326,13 @@ final class LauncherViewModel: ObservableObject {
             }
         }
         return best
+    }
+
+    private func persistQuotaByAccount() {
+        let dict = Dictionary(uniqueKeysWithValues: quotaByAccount.map { (String($0.key), $0.value) })
+        if let data = try? JSONEncoder().encode(dict) {
+            UserDefaults.standard.set(data, forKey: Self.keyQuotaByAccount)
+        }
     }
 
     private func accountName(for accountId: Int64) -> String {
@@ -925,7 +995,49 @@ extension LauncherViewModel: WebViewPoolDelegate {
         refreshExtendedStores()
     }
 
+    func webPool(_ pool: WebViewPoolManager, didReceiveQuota rawJson: String, for accountId: Int64) {
+        guard let data = rawJson.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let pctRaw = obj["percentUsed"] as? NSNumber else { return }
+        let pct = pctRaw.intValue
+        guard pct >= 0, pct <= 100 else { return }
+        var stats = quotaByAccount[accountId] ?? MergedPoolStore.PoolMemberStats()
+        stats.weeklyPercentUsed = pct
+        if let resets = (obj["resetsAtMs"] as? NSNumber)?.int64Value, resets > 0 {
+            stats.weeklyResetAtMs = resets
+        }
+        if let topup = (obj["topupBalance"] as? NSNumber)?.int64Value, topup >= 0 {
+            stats.topupBalance = topup
+        }
+        if let v = obj["quotaStatus"] as? String, !v.isEmpty { stats.weeklyQuotaStatus = v }
+        if let v = obj["usageLabel"] as? String, !v.isEmpty { stats.usageLabel = v }
+        if let v = obj["topupLabel"] as? String, !v.isEmpty { stats.topupLabel = v }
+        stats.quotaCheckedAtMs = Int64(Date().timeIntervalSince1970 * 1000)
+        quotaByAccount[accountId] = stats
+        persistQuotaByAccount()
+        // Keep merged-pool member stats in sync for auto-handoff decisions.
+        for pool in mergedPoolStore.pools where pool.memberAccountIds.contains(accountId) {
+            mergedPoolStore.updateMemberQuota(
+                poolId: pool.id,
+                accountId: accountId,
+                weeklyPercentUsed: pct,
+                weeklyQuotaStatus: stats.weeklyQuotaStatus,
+                weeklyResetAtMs: stats.weeklyResetAtMs,
+                topupBalance: stats.topupBalance
+            )
+        }
+        refreshExtendedStores()
+    }
+
+    func webPool(_ pool: WebViewPoolManager, didChangeSelection text: String, for accountId: Int64) {
+        guard accountId == activeAccountId else { return }
+        selectedWebText = text
+    }
+
     func webPool(_ pool: WebViewPoolManager, didFinishNavigationFor accountId: Int64, url: String?) {
+        if MuseUrlHelper.isMusePage(url) {
+            probeQuotaIfStale(accountId: accountId)
+        }
         guard pendingFuelNavAccountIds.contains(accountId),
               let req = textChannelRouter.activeRequest(for: accountId),
               let wv = webPool.existingWebView(for: accountId) else { return }

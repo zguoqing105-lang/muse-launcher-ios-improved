@@ -25,6 +25,8 @@ protocol WebViewPoolDelegate: AnyObject {
     func webPool(_ pool: WebViewPoolManager, didReceivePoolSignal detail: String, url: String, for accountId: Int64)
     func webPool(_ pool: WebViewPoolManager, didReceiveFuelEvent rawJson: String, for accountId: Int64)
     func webPool(_ pool: WebViewPoolManager, didFinishNavigationFor accountId: Int64, url: String?)
+    func webPool(_ pool: WebViewPoolManager, didReceiveQuota rawJson: String, for accountId: Int64)
+    func webPool(_ pool: WebViewPoolManager, didChangeSelection text: String, for accountId: Int64)
 }
 
 /// Manages isolated per-account `WKWebView` instances using iOS 17+ `WKWebsiteDataStore(forIdentifier:)`
@@ -214,6 +216,13 @@ final class WebViewPoolManager: NSObject {
         registry.peek(accountId)?.webView.reload()
     }
 
+    /// Actively probes weekly quota in an existing session (no-op if none).
+    func probeQuota(accountId: Int64) {
+        guard let wv = registry.peek(accountId)?.webView,
+              MuseUrlHelper.isMusePage(wv.url?.absoluteString) else { return }
+        wv.evaluateJavaScript(QuotaProbeHelper.buildActiveProbeScript(), completionHandler: nil)
+    }
+
     /// Rebuilds the account's `WKWebView` cleanly while preserving isolated cookies/storage,
     /// recovering from stalled WebSockets or broken navigation loops without signing out.
     func reconnect(account: Account) -> WKWebView {
@@ -310,6 +319,16 @@ final class WebViewPoolManager: NSObject {
             injectionTime: .atDocumentStart,
             forMainFrameOnly: true
         ))
+        ucc.addUserScript(WKUserScript(
+            source: QuotaProbeHelper.buildEarlyQuotaSpyScript(),
+            injectionTime: .atDocumentStart,
+            forMainFrameOnly: true
+        ))
+        ucc.addUserScript(WKUserScript(
+            source: QuotaProbeHelper.buildSelectionBridgeScript(),
+            injectionTime: .atDocumentStart,
+            forMainFrameOnly: true
+        ))
         // Restore long-press text selection / copy (phase 1).
         ucc.addUserScript(WKUserScript(
             source: Self.textSelectionFixScript,
@@ -321,6 +340,8 @@ final class WebViewPoolManager: NSObject {
         ucc.add(weakBridge, name: TaskProbeHelper.messageHandlerName)
         ucc.add(weakBridge, name: MergedPoolBridgeHelper.messageHandlerName)
         ucc.add(weakBridge, name: MuseFuelHelper.messageHandlerName)
+        ucc.add(weakBridge, name: QuotaProbeHelper.messageHandlerName)
+        ucc.add(weakBridge, name: QuotaProbeHelper.selectionHandlerName)
         config.userContentController = ucc
 
         let webView = WKWebView(frame: .zero, configuration: config)
@@ -331,7 +352,8 @@ final class WebViewPoolManager: NSObject {
         webView.navigationDelegate = self
         webView.uiDelegate = self
         webView.allowsBackForwardNavigationGestures = true
-        webView.allowsLinkPreview = true
+        // Link preview long-press competes with text-selection edit menu; copy wins.
+        webView.allowsLinkPreview = false
         webView.isOpaque = false
         webView.backgroundColor = .clear
         webView.scrollView.backgroundColor = .clear
@@ -485,6 +507,8 @@ final class WebViewPoolManager: NSObject {
         session.webView.configuration.userContentController.removeScriptMessageHandler(forName: TaskProbeHelper.messageHandlerName)
         session.webView.configuration.userContentController.removeScriptMessageHandler(forName: MergedPoolBridgeHelper.messageHandlerName)
         session.webView.configuration.userContentController.removeScriptMessageHandler(forName: MuseFuelHelper.messageHandlerName)
+        session.webView.configuration.userContentController.removeScriptMessageHandler(forName: QuotaProbeHelper.messageHandlerName)
+        session.webView.configuration.userContentController.removeScriptMessageHandler(forName: QuotaProbeHelper.selectionHandlerName)
         session.webView.removeFromSuperview()
         accountIdByWebView.removeObject(forKey: session.webView)
     }
@@ -870,6 +894,22 @@ extension WebViewPoolManager: WKDownloadDelegate {
 extension WebViewPoolManager: WKScriptMessageHandler {
 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        if message.name == QuotaProbeHelper.messageHandlerName,
+           let raw = message.body as? String,
+           let wv = message.webView,
+           let acctId = accountId(for: wv) {
+            delegate?.webPool(self, didReceiveQuota: raw, for: acctId)
+            return
+        }
+        if message.name == QuotaProbeHelper.selectionHandlerName,
+           let raw = message.body as? String,
+           let data = raw.data(using: .utf8),
+           let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let wv = message.webView,
+           let acctId = accountId(for: wv) {
+            delegate?.webPool(self, didChangeSelection: (obj["text"] as? String) ?? "", for: acctId)
+            return
+        }
         if message.name == MuseFuelHelper.messageHandlerName,
            let raw = message.body as? String,
            let wv = message.webView,

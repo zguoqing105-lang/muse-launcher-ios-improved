@@ -7,6 +7,8 @@ struct MainView: View {
     @State private var backBtnOffset: CGSize = .zero
     @State private var showingTasksTab: Bool = false
     @State private var isSetupGuidePresented: Bool = false
+    @State private var drawerDragOffset: CGFloat = 0
+    private let drawerWidth: CGFloat = 320
 
     private var palette: ThemePalette { vm.palette }
     private var l10n: L10n { vm.l10n }
@@ -28,19 +30,49 @@ struct MainView: View {
                 fullscreenRevealHandle
             }
 
-            // Drawer dim backdrop & panel
-            if vm.isDrawerOpen {
-                Color.black.opacity(0.42)
+            // Drawer dim backdrop & panel (follow-finger edge swipe)
+            if vm.isDrawerOpen || drawerDragOffset > 0 {
+                Color.black.opacity(0.42 * drawerProgress)
                     .ignoresSafeArea()
                     .onTapGesture {
                         withAnimation(.easeOut(duration: 0.2)) {
                             vm.isDrawerOpen = false
+                            drawerDragOffset = 0
                         }
                     }
 
                 drawerPanel
-                    .transition(.move(edge: .leading))
+                    .frame(width: drawerWidth)
+                    .offset(x: drawerOffsetX)
+                    .gesture(drawerCloseGesture)
             }
+
+            // Native copy fallback: shown whenever web text is selected,
+            // even if the page suppresses the system edit menu.
+            if !vm.selectedWebText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !vm.isDrawerOpen {
+                VStack {
+                    Spacer()
+                    Button {
+                        vm.copySelectedWebText()
+                    } label: {
+                        Label(vm.copyToastVisible ? l10n.copied : l10n.copySelection,
+                              systemImage: vm.copyToastVisible ? "checkmark" : "doc.on.doc")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 18)
+                            .padding(.vertical, 11)
+                            .background(palette.blue)
+                            .clipShape(Capsule())
+                            .shadow(color: .black.opacity(0.25), radius: 8, y: 3)
+                    }
+                    .padding(.bottom, 28)
+                }
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .simultaneousGesture(edgeOpenGesture)
+        .onChange(of: vm.isDrawerOpen) { _, open in
+            if open { vm.probeAllQuotas() }
         }
         .animation(.easeInOut(duration: 0.2), value: vm.isFullscreen)
         .animation(.easeInOut(duration: 0.2), value: vm.isDrawerOpen)
@@ -120,6 +152,54 @@ struct MainView: View {
         } message: { _ in
             Text(l10n.deleteAccountMessage)
         }
+    }
+
+    private var drawerProgress: CGFloat {
+        if vm.isDrawerOpen { return 1 - min(1, abs(drawerDragOffset) / drawerWidth) }
+        return min(1, drawerDragOffset / drawerWidth)
+    }
+
+    private var drawerOffsetX: CGFloat {
+        vm.isDrawerOpen ? min(0, drawerDragOffset) : -drawerWidth + drawerDragOffset
+    }
+
+    /// Right-swipe from the left edge opens the drawer (follow-finger).
+    /// Edge-only + horizontal-dominant so web scroll/back gestures stay intact.
+    private var edgeOpenGesture: some Gesture {
+        DragGesture(minimumDistance: 12, coordinateSpace: .global)
+            .onChanged { val in
+                guard !vm.isDrawerOpen, !vm.isFullscreen else { return }
+                guard val.startLocation.x < 28 else { return }
+                guard abs(val.translation.width) > abs(val.translation.height) * 1.4 else { return }
+                drawerDragOffset = min(drawerWidth, max(0, val.translation.width))
+            }
+            .onEnded { val in
+                guard !vm.isDrawerOpen else { return }
+                let shouldOpen = val.startLocation.x < 28
+                    && (val.translation.width > 70 || val.predictedEndTranslation.width > 140)
+                withAnimation(.easeOut(duration: 0.22)) {
+                    vm.isDrawerOpen = shouldOpen
+                    drawerDragOffset = 0
+                }
+            }
+    }
+
+    /// Left-swipe on the open drawer closes it (follow-finger).
+    private var drawerCloseGesture: some Gesture {
+        DragGesture(minimumDistance: 12)
+            .onChanged { val in
+                guard vm.isDrawerOpen else { return }
+                guard abs(val.translation.width) > abs(val.translation.height) * 1.2 else { return }
+                drawerDragOffset = min(0, val.translation.width)
+            }
+            .onEnded { val in
+                guard vm.isDrawerOpen else { return }
+                let shouldClose = val.translation.width < -70 || val.predictedEndTranslation.width < -140
+                withAnimation(.easeOut(duration: 0.22)) {
+                    if shouldClose { vm.isDrawerOpen = false }
+                    drawerDragOffset = 0
+                }
+            }
     }
 
     // MARK: - Left Narrow Avatar Rail
@@ -643,7 +723,6 @@ struct MainView: View {
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
         }
-        .frame(width: 296)
         .background(palette.drawerBg.ignoresSafeArea(edges: .vertical))
         .overlay(alignment: .trailing) {
             Rectangle().fill(palette.line).frame(width: 0.5).ignoresSafeArea(edges: .vertical)
@@ -734,12 +813,15 @@ struct MainView: View {
 
     private func drawerAccountRow(_ acct: Account) -> some View {
         let isActive = acct.id == vm.activeAccountId
-        return HStack(spacing: 10) {
+        let health = AccountHealth.evaluate(account: acct, quota: vm.quotaStats(for: acct.id))
+        let healthColor: Color = health.level == .good ? palette.green
+            : (health.level == .attention ? palette.warning : palette.deleteRed)
+        return HStack(alignment: .top, spacing: 11) {
             AccountAvatarView(
                 account: acct,
                 avatarStore: vm.avatarStore,
                 palette: palette,
-                size: 38,
+                size: 44,
                 isActive: isActive
             )
 
@@ -749,79 +831,110 @@ struct MainView: View {
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(palette.textPrimary)
                         .lineLimit(1)
+                    Spacer(minLength: 4)
+                    Text(l10n.platformBadge)
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(palette.blue)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(palette.blue.opacity(0.13))
+                        .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                }
+
+                HStack(spacing: 5) {
+                    Circle().fill(healthColor).frame(width: 7, height: 7)
+                    Text(acct.logged ? l10n.openConversationHint : l10n.notLoggedIn)
+                        .font(.caption2)
+                        .foregroundStyle(acct.logged ? palette.textMuted : palette.deleteRed)
+                        .lineLimit(1)
                     if !acct.proxy.isEmpty {
                         Text(l10n.proxyBadge)
                             .font(.system(size: 10, weight: .medium))
                             .foregroundStyle(palette.blue)
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 1)
-                            .background(palette.blue.opacity(0.14))
-                            .clipShape(Capsule())
                     }
-                }
-
-                HStack(spacing: 6) {
-                    Text(acct.logged ? l10n.loggedIn : l10n.notLoggedIn)
-                        .font(.caption2)
-                        .foregroundStyle(acct.logged ? palette.green : palette.textDim)
                     if !acct.tags.isEmpty {
-                        Text("· " + acct.tags.joined(separator: " / "))
+                        Text(acct.tags.joined(separator: " / "))
                             .font(.caption2)
-                            .foregroundStyle(palette.textMuted)
+                            .foregroundStyle(palette.textDim)
                             .lineLimit(1)
                     }
                 }
 
-                if let stats = vm.quotaStats(for: acct.id), stats.weeklyPercentUsed >= 0 {
-                    QuotaBarView(
-                        percentUsed: min(100, stats.weeklyPercentUsed),
-                        resetDate: stats.weeklyResetAtMs > 0
-                            ? Date(timeIntervalSince1970: Double(stats.weeklyResetAtMs) / 1000)
-                            : nil,
-                        palette: palette,
-                        zh: l10n.zh,
-                        compact: true
-                    )
+                if let percent = health.weeklyPercentUsed {
+                    HStack(spacing: 7) {
+                        GeometryReader { geo in
+                            ZStack(alignment: .leading) {
+                                Capsule().fill(palette.line.opacity(0.55))
+                                Capsule()
+                                    .fill(percent >= 100 ? palette.deleteRed
+                                          : (percent >= 85 ? palette.warning : palette.green))
+                                    .frame(width: max(4, geo.size.width * CGFloat(percent) / 100))
+                            }
+                        }
+                        .frame(width: 64, height: 5)
+
+                        Text(quotaLineText(health: health, percent: percent))
+                            .font(.caption2.weight(.medium).monospacedDigit())
+                            .foregroundStyle(percent >= 85 ? palette.warning : palette.textMuted)
+                            .lineLimit(1)
+                        Spacer(minLength: 2)
+                        if let reset = health.resetDate {
+                            Text(resetLineText(reset))
+                                .font(.caption2.monospacedDigit())
+                                .foregroundStyle(palette.textDim)
+                                .lineLimit(1)
+                        }
+                    }
+                    .padding(.top, 1)
+                } else {
+                    Text(l10n.quotaUnknownShort)
+                        .font(.caption2)
+                        .foregroundStyle(palette.textDim)
                 }
             }
-
-            Spacer(minLength: 4)
-
-            Button {
-                vm.editingAccount = acct
-            } label: {
-                Image(systemName: "slider.horizontal.3")
-                    .font(.system(size: 14))
-                    .foregroundStyle(palette.iconPrimary)
-                    .frame(width: 30, height: 30)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("\(l10n.editAccount): \(acct.name)")
-
-            Button {
-                deleteCandidate = acct
-            } label: {
-                Image(systemName: "trash")
-                    .font(.system(size: 14))
-                    .foregroundStyle(palette.deleteRed.opacity(0.85))
-                    .frame(width: 30, height: 30)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("\(l10n.deleteAccountTitle): \(acct.name)")
         }
         .padding(.horizontal, 12)
-        .padding(.vertical, 10)
+        .padding(.vertical, 11)
         .background(isActive ? palette.rowActive : palette.cardBg)
-        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .strokeBorder(isActive ? palette.blue.opacity(0.35) : palette.cardStroke, lineWidth: 0.8)
         )
-        .shadow(color: palette.cardShadow, radius: 8, y: 2)
         .contentShape(Rectangle())
         .onTapGesture {
             vm.selectAccount(id: acct.id)
             withAnimation { vm.isDrawerOpen = false }
         }
+        .contextMenu {
+            Button {
+                vm.editingAccount = acct
+            } label: {
+                Label(l10n.editAccount, systemImage: "slider.horizontal.3")
+            }
+            Button(role: .destructive) {
+                deleteCandidate = acct
+            } label: {
+                Label(l10n.deleteAccountTitle, systemImage: "trash")
+            }
+        }
+        .accessibilityLabel("\(acct.name), \(acct.logged ? l10n.loggedIn : l10n.notLoggedIn)")
+    }
+
+    private func quotaLineText(health: AccountHealth, percent: Int) -> String {
+        var text = l10n.zh ? "已用 \(percent)%" : "\(percent)% used"
+        if let topupLabel = health.quota?.topupLabel, !topupLabel.isEmpty {
+            text += " · " + topupLabel
+        } else if let balance = health.quota?.topupBalance, balance > 0 {
+            text += l10n.zh ? " · +额外" : " · +extra"
+        }
+        return text
+    }
+
+    private func resetLineText(_ date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: l10n.zh ? "zh_CN" : "en_US")
+        formatter.dateFormat = l10n.zh ? "M月d日重置" : "Resets MMM d"
+        return formatter.string(from: date)
     }
 }
