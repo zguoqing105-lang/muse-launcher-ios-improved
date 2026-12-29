@@ -1,44 +1,60 @@
 {
-  "name": "Muse Launcher",
-  "subtitle": "Multi-account isolated launcher for muse.ai on iOS 17+",
-  "description": "Official AltStore / SideStore source for Muse Launcher for iOS.",
-  "identifier": "com.seekstars.muselauncher.source",
-  "website": "https://github.com/seekstars306/muse-launcher-ios",
-  "apps": [
-    {
-      "name": "Muse Launcher",
-      "bundleIdentifier": "com.seekstars.muselauncher",
-      "developerName": "seekstars",
-      "subtitle": "Isolated multi-account & per-account proxy launcher for muse.ai",
-      "localizedDescription": "Run multiple completely isolated muse.ai accounts on iPhone & iPad using iOS 17+ WKWebsiteDataStore containers and per-account HTTP/HTTPS/SOCKS5 proxies. Zero ads, zero telemetry.",
-      "tintColor": "#2F7CF6",
-      "versions": [
+    "apps": [
         {
-          "version": "1.3.2",
-          "date": "2026-12-21",
-          "localizedDescription": "Fix infinite retry / session loss after app restart (#1) by persisting isolated muse.ai cookies in Keychain with pre-load hydration, adding a Jetsam WebContent reload circuit breaker, and supporting clean WebView reconnect.",
-          "downloadURL": "https://github.com/seekstars306/muse-launcher-ios/releases/download/v1.3.2/MuseLauncher-iOS-v1.3.2.ipa",
-          "size": 899770,
-          "minOSVersion": "17.0"
-        },
-        {
-          "version": "1.3.1",
-          "date": "2026-12-13",
-          "localizedDescription": "Redesigned App Store-style Plugin Market with 16:9 cover thumbnails, clear PC/Mobile compatibility badges, platform filter pills, and offline local thumbnail previews.",
-          "downloadURL": "https://github.com/seekstars306/muse-launcher-ios/releases/download/v1.3.1/MuseLauncher-iOS-v1.3.1.ipa",
-          "size": 890810,
-          "minOSVersion": "17.0"
+            "appPermissions": {
+                "entitlements": [],
+                "privacy": {
+                    "NSCameraUsageDescription": "Used to capture photos or video when uploading attachments to muse.ai.",
+                    "NSLocalNetworkUsageDescription": "Used when connecting to a local proxy server configured for an account.",
+                    "NSMicrophoneUsageDescription": "Used for voice calls and plugin speech input inside muse.ai.",
+                    "NSPhotoLibraryAddUsageDescription": "Used to save images and videos downloaded from muse.ai to your Photo Library.",
+                    "NSPhotoLibraryUsageDescription": "Used to pick custom account avatars and upload media attachments.",
+                    "NSSpeechRecognitionUsageDescription": "Used for native voice dictation (STT) when requested by installed plugins."
+                }
+            },
+            "bundleIdentifier": "com.seekstars.muselauncher",
+            "developerName": "seekstars",
+            "downloadURL": "https://github.com/seekstars306/muse-launcher-ios/releases/download/v1.3.2/MuseLauncher-iOS-v1.3.2.ipa",
+            "iconURL": "https://github.com/seekstars306.png?size=512",
+            "localizedDescription": "Run multiple completely isolated muse.ai accounts on iPhone & iPad using iOS 17+ WKWebsiteDataStore containers and per-account HTTP/HTTPS/SOCKS5 proxies. Zero ads, zero telemetry.",
+            "name": "Muse Launcher",
+            "screenshotURLs": [],
+            "size": 899770,
+            "subtitle": "Isolated multi-account & per-account proxy launcher for muse.ai",
+            "tintColor": "#2F7CF6",
+            "version": "1.3.2",
+            "versionDate": "2026-12-21",
+            "versionDescription": "Fix infinite retry / session loss after app restart (#1) by persisting isolated muse.ai cookies in Keychain with pre-load hydration, adding a Jetsam WebContent reload circuit breaker, and supporting clean WebView reconnect.",
+            "versions": [
+                {
+                    "date": "2026-12-21",
+                    "downloadURL": "https://github.com/seekstars306/muse-launcher-ios/releases/download/v1.3.2/MuseLauncher-iOS-v1.3.2.ipa",
+                    "localizedDescription": "Fix infinite retry / session loss after app restart (#1) by persisting isolated muse.ai cookies in Keychain with pre-load hydration, adding a Jetsam WebContent reload circuit breaker, and supporting clean WebView reconnect.",
+                    "minOSVersion": "17.0",
+                    "size": 899770,
+                    "version": "1.3.2"
+                },
+                {
+                    "date": "2026-12-13",
+                    "downloadURL": "https://github.com/seekstars306/muse-launcher-ios/releases/download/v1.3.1/MuseLauncher-iOS-v1.3.1.ipa",
+                    "localizedDescription": "Redesigned App Store-style Plugin Market with 16:9 cover thumbnails, clear PC/Mobile compatibility badges, platform filter pills, and offline local thumbnail previews.",
+                    "minOSVersion": "17.0",
+                    "size": 890810,
+                    "version": "1.3.1"
+                }
+            ]
         }
-      ],
-      "appPermissions": {
-        "entitlements": [],
-        "privacy": {
-          "NSMicrophoneUsageDescription": "Used for voice calls inside muse.ai.",
-          "NSCameraUsageDescription": "Used to capture photos or video when uploading attachments.",
-          "NSPhotoLibraryUsageDescription": "Used to pick custom avatars and upload media.",
-          "NSPhotoLibraryAddUsageDescription": "Used to save downloaded images and videos to Photos."
-        }
-      }
-    }
-  ]
+    ],
+    "description": "Official AltStore / SideStore source for Muse Launcher for iOS.",
+    "featuredApps": [
+        "com.seekstars.muselauncher"
+    ],
+    "iconURL": "https://github.com/seekstars306.png?size=512",
+    "identifier": "com.seekstars.muselauncher.source",
+    "localizedDescription": "Official AltStore / SideStore source for Muse Launcher for iOS.",
+    "name": "Muse Launcher",
+    "news": [],
+    "subtitle": "Multi-account isolated launcher for muse.ai on iOS 17+",
+    "tintColor": "#2F7CF6",
+    "website": "https://github.com/seekstars306/muse-launcher-ios"
 }

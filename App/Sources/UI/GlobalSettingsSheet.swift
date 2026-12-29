@@ -20,6 +20,7 @@ struct GlobalSettingsSheet: View {
     @State private var pendingCredData: Data?
     @State private var showCredImportPasswordPrompt: Bool = false
     @State private var showCredExportPasswordPrompt: Bool = false
+    @State private var isSetupGuidePresented: Bool = false
 
     private var l10n: L10n { vm.l10n }
     private var palette: ThemePalette { vm.palette }
@@ -107,6 +108,28 @@ struct GlobalSettingsSheet: View {
                     }
                 }
 
+                Section(l10n.setupGuideSection) {
+                    Button {
+                        isSetupGuidePresented = true
+                    } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: "book.pages")
+                                .foregroundStyle(palette.blue)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(l10n.setupGuideTitle)
+                                    .foregroundStyle(palette.textPrimary)
+                                Text(l10n.setupGuideSub)
+                                    .font(.caption)
+                                    .foregroundStyle(palette.textMuted)
+                            }
+                            Spacer()
+                            Image(systemName: "chevron.right")
+                                .font(.caption)
+                                .foregroundStyle(palette.textDim)
+                        }
+                    }
+                }
+
                 Section(l10n.updateSection) {
                     HStack {
                         Text("Muse Launcher iOS")
@@ -151,6 +174,9 @@ struct GlobalSettingsSheet: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button(l10n.done) { dismiss() }
                 }
+            }
+            .sheet(isPresented: $isSetupGuidePresented) {
+                SetupGuideSheet(vm: vm)
             }
             .fileExporter(
                 isPresented: $isExporting,

@@ -6,6 +6,7 @@ struct MainView: View {
     @State private var deleteCandidate: Account?
     @State private var backBtnOffset: CGSize = .zero
     @State private var showingTasksTab: Bool = false
+    @State private var isSetupGuidePresented: Bool = false
 
     private var palette: ThemePalette { vm.palette }
     private var l10n: L10n { vm.l10n }
@@ -48,6 +49,9 @@ struct MainView: View {
         }
         .sheet(isPresented: $vm.isGlobalSettingsPresented) {
             GlobalSettingsSheet(vm: vm)
+        }
+        .sheet(isPresented: $isSetupGuidePresented) {
+            SetupGuideSheet(vm: vm)
         }
         .sheet(isPresented: $vm.isMergedPoolSheetPresented) {
             MergedPoolSheet(vm: vm)
@@ -127,6 +131,7 @@ struct MainView: View {
                     .frame(width: 38, height: 38)
             }
             .padding(.top, 6)
+            .accessibilityLabel(l10n.openAccountList)
 
             Divider().background(palette.line)
 
@@ -150,6 +155,9 @@ struct MainView: View {
                                 )
                             }
                             .buttonStyle(.plain)
+                            .accessibilityLabel(acct.name)
+                            .accessibilityValue(acct.logged ? l10n.loggedIn : l10n.notLoggedIn)
+                            .accessibilityAddTraits(acct.id == vm.activeAccountId ? .isSelected : [])
                         }
                     }
 
@@ -167,6 +175,7 @@ struct MainView: View {
                             )
                     }
                     .padding(.top, 4)
+                    .accessibilityLabel(l10n.addAccount)
                 }
                 .padding(.vertical, 4)
             }
@@ -184,6 +193,7 @@ struct MainView: View {
                         .foregroundStyle(palette.iconPrimary)
                         .frame(width: 36, height: 32)
                 }
+                .accessibilityLabel(l10n.darkModeLabel)
 
                 Button {
                     withAnimation { vm.isFullscreen = true }
@@ -193,6 +203,7 @@ struct MainView: View {
                         .foregroundStyle(palette.iconPrimary)
                         .frame(width: 36, height: 32)
                 }
+                .accessibilityLabel(l10n.zh ? "全屏" : "Full Screen")
             }
             .padding(.bottom, 8)
         }
@@ -305,6 +316,14 @@ struct MainView: View {
                     .clipShape(Capsule())
             }
             .padding(.top, 6)
+
+            Button {
+                isSetupGuidePresented = true
+            } label: {
+                Label(l10n.setupGuideTitle, systemImage: "book.pages")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(palette.blue)
+            }
         }
     }
 
@@ -396,6 +415,7 @@ struct MainView: View {
                         .foregroundStyle(palette.iconPrimary)
                         .frame(width: 32, height: 32)
                 }
+                .accessibilityLabel(l10n.darkModeLabel)
                 Button {
                     withAnimation { vm.isDrawerOpen = false }
                 } label: {
@@ -403,6 +423,7 @@ struct MainView: View {
                         .foregroundStyle(palette.iconPrimary)
                         .frame(width: 32, height: 32)
                 }
+                .accessibilityLabel(l10n.closeAccountList)
             }
             .padding(.horizontal, 16)
             .padding(.top, 12)
@@ -425,6 +446,7 @@ struct MainView: View {
                             .foregroundStyle(palette.textDim)
                             .font(.system(size: 14))
                     }
+                    .accessibilityLabel(l10n.clearSearch)
                 }
             }
             .padding(.horizontal, 10)
@@ -728,6 +750,7 @@ struct MainView: View {
                     .frame(width: 30, height: 30)
             }
             .buttonStyle(.plain)
+            .accessibilityLabel("\(l10n.editAccount): \(acct.name)")
 
             Button {
                 deleteCandidate = acct
@@ -738,6 +761,7 @@ struct MainView: View {
                     .frame(width: 30, height: 30)
             }
             .buttonStyle(.plain)
+            .accessibilityLabel("\(l10n.deleteAccountTitle): \(acct.name)")
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 8)

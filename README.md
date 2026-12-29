@@ -52,6 +52,13 @@ https://raw.githubusercontent.com/seekstars306/muse-launcher-ios/main/altstore-s
 #### 方式 3：巨魔商店 TrollStore / 自签工具（免 7 天续签）
 - 直接在 iPhone 浏览器下载 **[GitHub Releases](https://github.com/seekstars306/muse-launcher-ios/releases/latest)** 中的 `.ipa`，分享到 **TrollStore**、**Feather**、**ESign** 或 **轻松签** 即可安装。
 
+#### SideStore / 小火箭续签要点
+- 小火箭开启「包含路由 `10.7.0.1/32`」，关闭「强制路由」和「包含所有网络」，修改后重启小火箭总开关。
+- SideStore → **Settings → Connection Config**：关闭 **Use Local VPN**，**Device IP** 填 `10.7.0.1`，**RemotePair Port** 留空；保存后彻底退出并重开 SideStore。
+- 续签时保持 Wi-Fi 与小火箭开启，并开启 SideStore **Background Refresh**；也可用快捷指令自动化每天运行 **Refresh All Apps**。
+- AltLoad 自动续签通常需要其 WireGuard 回环隧道；开隧道会顶掉小火箭，只需在安装或续签时临时开启。
+- 应用内「全局设置 → 首次使用与续签指南」提供完整排查步骤和不含账号/代理凭据的安全诊断信息。
+
 ### 🛠️ 构建与 CI
 
 本仓库采用 **XcodeGen**（`project.yml`）+ **Swift Package**（`Packages/MuseCore`）管理，并自带 GitHub Actions（`.github/workflows/ios-build.yml`），推送代码或打 `v*` Tag 即可在 `macos-15` 上自动运行单元测试并输出未签名 `.ipa`：

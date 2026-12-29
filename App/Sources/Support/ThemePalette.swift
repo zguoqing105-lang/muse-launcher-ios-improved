@@ -132,6 +132,13 @@ struct L10n {
     var encryptedCredSection: String { zh ? "加密凭证迁移（兼容 Windows .musecred）" : "Encrypted Migration (Windows .musecred)" }
     var exportMuseCred: String { zh ? "导出 .musecred（含登录态）" : "Export .musecred (with sessions)" }
     var importMuseCred: String { zh ? "导入 .musecred" : "Import .musecred" }
+    var setupGuideSection: String { zh ? "安装、续签与诊断" : "Setup, Refresh & Diagnostics" }
+    var setupGuideTitle: String { zh ? "首次使用与续签指南" : "Setup & Refresh Guide" }
+    var setupGuideSub: String { zh ? "小火箭、SideStore、AltLoad 与 7 天签名说明" : "Shadowrocket, SideStore, AltLoad, and 7-day signing" }
+    var openAccountList: String { zh ? "打开账号列表" : "Open Accounts" }
+    var closeAccountList: String { zh ? "关闭账号列表" : "Close Accounts" }
+    var clearSearch: String { zh ? "清除搜索" : "Clear Search" }
+    var editAccount: String { zh ? "编辑账号" : "Edit Account" }
     var mergedPoolsTitle: String { zh ? "合并工作组" : "Merged Workgroups" }
     var pluginsTitle: String { zh ? "扩展插件" : "Plugins" }
     var sharedSpaceTitle: String { zh ? "共享空间" : "Shared Space" }
