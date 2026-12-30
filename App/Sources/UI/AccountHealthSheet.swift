@@ -136,6 +136,7 @@ struct AccountHealthSheet: View {
                 .padding(16)
             }
             .background(palette.bg.ignoresSafeArea())
+            .onAppear { vm.probeMissingQuotas() }
             .navigationTitle(l10n.healthTitle)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -222,9 +223,11 @@ struct AccountHealthSheet: View {
                     infoRow(icon: "gauge.with.needle", text: l10n.quotaUnknownLabel)
                 }
 
-                if let diag = vm.quotaDiagByAccount[acct.id] {
-                    infoRow(icon: "stethoscope", text: (l10n.zh ? "额度探测: " : "Quota probe: ") + diag)
-                }
+                infoRow(
+                    icon: "stethoscope",
+                    text: (l10n.zh ? "额度探测: " : "Quota probe: ")
+                        + (vm.quotaDiagByAccount[acct.id] ?? (l10n.zh ? "未触发" : "not triggered"))
+                )
                 infoRow(
                     icon: health.hasProxy ? "network" : "wifi",
                     text: health.hasProxy ? l10n.proxyConfiguredLabel : l10n.proxySystemLabel

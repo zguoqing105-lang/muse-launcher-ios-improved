@@ -222,6 +222,14 @@ final class WebViewPoolManager: NSObject {
     /// cooldown for a probe that never ran (e.g. cold-start page still
     /// loading, where injection would land in a provisional document and
     /// be discarded by the pending navigation).
+    /// Human-readable reason probeQuota would fail, for diagnostics.
+    func probeQuotaState(accountId: Int64) -> String {
+        guard let wv = registry.peek(accountId)?.webView else { return "无WebView" }
+        guard let url = wv.url else { return "页面未加载" }
+        if MuseUrlHelper.isMusePage(url.absoluteString) { return "页面就绪" }
+        return "非muse页面:" + (url.host ?? url.scheme ?? "?")
+    }
+
     func probeQuota(accountId: Int64, completion: @escaping (Bool) -> Void) {
         // Note: do not gate on !isLoading — the SPA can report loading for a
         // long time, which starved every probe. evaluateJavaScript + fetch

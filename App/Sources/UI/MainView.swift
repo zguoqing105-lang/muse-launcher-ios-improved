@@ -76,7 +76,7 @@ struct MainView: View {
         }
         .simultaneousGesture(edgeOpenGesture)
         .onChange(of: vm.isDrawerOpen) { _, open in
-            if open { vm.probeAllQuotas() }
+            if open { vm.probeMissingQuotas() }
         }
         .animation(.easeInOut(duration: 0.2), value: vm.isFullscreen)
         .animation(.easeInOut(duration: 0.2), value: vm.isDrawerOpen)

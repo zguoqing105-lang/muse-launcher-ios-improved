@@ -14,6 +14,7 @@ final class LauncherViewModel: ObservableObject {
     private static let keyTaskBoardEnabled = "muse_task_board_enabled"
     private static let keyNotificationsEnabled = "muse_notifications_enabled"
     private static let keyQuotaByAccount = "muse_quota_by_account_v1"
+    private static let keyQuotaDiagByAccount = "muse_quota_diag_by_account_v1"
 
     let store: AccountsStore
     let webPool: WebViewPoolManager
@@ -144,6 +145,11 @@ final class LauncherViewModel: ObservableObject {
                 Int64(k).map { ($0, v) }
             })
         }
+        if let diag = defaults.dictionary(forKey: Self.keyQuotaDiagByAccount) as? [String: String] {
+            self.quotaDiagByAccount = Dictionary(uniqueKeysWithValues: diag.compactMap { k, v in
+                Int64(k).map { ($0, v) }
+            })
+        }
         syncFromStore()
         refreshExtendedStores()
         startQuotaRefreshLoop()
@@ -178,36 +184,74 @@ final class LauncherViewModel: ObservableObject {
         probeQuotaIfStale(accountId: id)
     }
 
-    /// Probes quota at most every 5 minutes per account; only existing sessions.
+    /// Records + persists the last probe stage so the health sheet always
+    /// shows something (previously diag only arrived from JS, so a probe
+    /// that never injected left no trace at all).
+    func setQuotaDiag(_ stage: String, for accountId: Int64) {
+        let f = DateFormatter()
+        f.dateFormat = "HH:mm:ss"
+        quotaDiagByAccount[accountId] = stage + " @" + f.string(from: Date())
+        let dict = Dictionary(uniqueKeysWithValues: quotaDiagByAccount.map { (String($0.key), $0.value) })
+        UserDefaults.standard.set(dict, forKey: Self.keyQuotaDiagByAccount)
+    }
+
+    /// Probes quota at most every 5 minutes per account (60s while unknown).
     func probeQuotaIfStale(accountId: Int64, force: Bool = false) {
-        guard accounts.first(where: { $0.id == accountId })?.logged == true else { return }
+        guard let account = accounts.first(where: { $0.id == accountId }) else { return }
+        guard account.logged else {
+            setQuotaDiag("未登录跳过", for: accountId)
+            return
+        }
         let cooldown: TimeInterval = quotaByAccount[accountId] == nil ? 60 : 300
-        if !force, let last = lastQuotaProbeAt[accountId], Date().timeIntervalSince(last) < cooldown { return }
+        if !force, let last = lastQuotaProbeAt[accountId], Date().timeIntervalSince(last) < cooldown {
+            if quotaByAccount[accountId] == nil {
+                setQuotaDiag("冷却中", for: accountId)
+            }
+            return
+        }
         guard !quotaProbeInFlight.contains(accountId) else { return }
         quotaProbeInFlight.insert(accountId)
-        // Slight delay so SPA data/network settles after navigation/switch.
-        // Only start the cooldown once the probe script was actually injected;
-        // a cold-start page that is still loading gets one retry instead of
-        // being locked out for 5 minutes with no result.
+        setQuotaDiag("探测中", for: accountId)
+        // Non-active accounts often have no WebView in the pool (never
+        // opened / evicted): probeQuota used to fail silently for them.
+        // Create one in the background (isolated store, start URL) so the
+        // probe can actually run; it stays pooled for later switching.
+        var createdWebView = false
+        if webPool.existingWebView(for: accountId) == nil {
+            _ = webPool.webView(for: account)
+            createdWebView = true
+            setQuotaDiag("后台加载账号页", for: accountId)
+        }
         Task { @MainActor [weak self] in
             defer { self?.quotaProbeInFlight.remove(accountId) }
-            try? await Task.sleep(nanoseconds: 1_500_000_000)
-            guard !Task.isCancelled, let self else { return }
-            if await self.injectQuotaProbe(accountId: accountId) {
-                self.lastQuotaProbeAt[accountId] = Date()
-                return
+            // Cold background page needs longer to reach muse.ai.
+            let delays: [UInt64] = createdWebView
+                ? [4_000_000_000, 6_000_000_000, 10_000_000_000]
+                : [1_500_000_000, 4_000_000_000, 10_000_000_000]
+            for (i, delay) in delays.enumerated() {
+                try? await Task.sleep(nanoseconds: delay)
+                guard !Task.isCancelled, let self else { return }
+                if await self.injectQuotaProbe(accountId: accountId) {
+                    self.setQuotaDiag("已注入等待结果", for: accountId)
+                    // Injection into a provisional (still-loading) document
+                    // reports success but is discarded by the pending
+                    // navigation, and its diag posts are lost. Only trust
+                    // the probe once JS actually answers (diag changes or
+                    // quota arrives); otherwise retry instead of cooling down.
+                    try? await Task.sleep(nanoseconds: 12_000_000_000)
+                    guard !Task.isCancelled else { return }
+                    let diag = self.quotaDiagByAccount[accountId] ?? ""
+                    if self.quotaByAccount[accountId] != nil || !diag.hasPrefix("已注入等待结果") {
+                        self.lastQuotaProbeAt[accountId] = Date()
+                        return
+                    }
+                    self.setQuotaDiag("注入无响应重试\(i + 1)/\(delays.count)", for: accountId)
+                    continue
+                }
+                self.setQuotaDiag("注入失败重试\(i + 1)/\(delays.count):" + self.webPool.probeQuotaState(accountId: accountId), for: accountId)
             }
-            try? await Task.sleep(nanoseconds: 4_000_000_000)
-            guard !Task.isCancelled else { return }
-            if await self.injectQuotaProbe(accountId: accountId) {
-                self.lastQuotaProbeAt[accountId] = Date()
-                return
-            }
-            try? await Task.sleep(nanoseconds: 10_000_000_000)
-            guard !Task.isCancelled else { return }
-            if await self.injectQuotaProbe(accountId: accountId) {
-                self.lastQuotaProbeAt[accountId] = Date()
-            }
+            // All attempts failed: do not start cooldown, next trigger retries.
+            self?.setQuotaDiag("探测失败:JS无响应或页面未就绪", for: accountId)
         }
     }
 
@@ -216,6 +260,14 @@ final class LauncherViewModel: ObservableObject {
             webPool.probeQuota(accountId: accountId) { injected in
                 continuation.resume(returning: injected)
             }
+        }
+    }
+
+    /// Force-probe accounts with no quota yet; stale-check the rest.
+    /// Used when opening the drawer / health sheet.
+    func probeMissingQuotas() {
+        for acct in accounts where acct.logged {
+            probeQuotaIfStale(accountId: acct.id, force: quotaByAccount[acct.id] == nil)
         }
     }
 
@@ -1035,7 +1087,7 @@ extension LauncherViewModel: WebViewPoolDelegate {
         guard let data = rawJson.data(using: .utf8),
               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
         if let diag = obj["diag"] as? String {
-            quotaDiagByAccount[accountId] = diag
+            setQuotaDiag(diag, for: accountId)
             return
         }
         guard let pctRaw = obj["percentUsed"] as? NSNumber else { return }
@@ -1055,6 +1107,7 @@ extension LauncherViewModel: WebViewPoolDelegate {
         stats.quotaCheckedAtMs = Int64(Date().timeIntervalSince1970 * 1000)
         quotaByAccount[accountId] = stats
         persistQuotaByAccount()
+        setQuotaDiag("成功:\(pct)%", for: accountId)
         // Keep merged-pool member stats in sync for auto-handoff decisions.
         for pool in mergedPoolStore.pools where pool.memberAccountIds.contains(accountId) {
             mergedPoolStore.updateMemberQuota(
