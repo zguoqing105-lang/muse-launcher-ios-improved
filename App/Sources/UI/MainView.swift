@@ -49,7 +49,7 @@ struct MainView: View {
 
             // Native copy fallback: shown whenever web text is selected,
             // even if the page suppresses the system edit menu.
-            if !vm.selectedWebText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !vm.isDrawerOpen {
+            if (!vm.selectedWebText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || vm.copyToastVisible) && !vm.isDrawerOpen {
                 VStack {
                     Spacer()
                     Button {
@@ -65,8 +65,12 @@ struct MainView: View {
                             .clipShape(Capsule())
                             .shadow(color: .black.opacity(0.25), radius: 8, y: 3)
                     }
+                    .disabled(vm.copyToastVisible)
                     .padding(.bottom, 28)
                 }
+                // Center horizontally; without this the leading-aligned ZStack
+                // pins the button over the left rail / composer corner.
+                .frame(maxWidth: .infinity)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }

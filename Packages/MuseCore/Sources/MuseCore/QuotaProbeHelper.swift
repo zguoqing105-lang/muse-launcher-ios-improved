@@ -54,6 +54,10 @@ public enum QuotaProbeHelper {
     public static func buildEarlyQuotaSpyScript() -> String {
         """
         (function(){try{
+          // Quota data only ever comes from muse.ai itself; never wrap
+          // fetch/XHR on external pages opened inside an account web view.
+          var host = (location.hostname || '').toLowerCase();
+          if(host !== 'muse.ai' && host.slice(-8) !== '.muse.ai') return;
           if(window.__museQuotaSpyInstalled) return;
           window.__museQuotaSpyInstalled = true;
           \(extractorJS)
@@ -64,7 +68,22 @@ public enum QuotaProbeHelper {
               try{
                 p.then(function(resp){
                   try{
-                    if(resp && resp.ok && resp.clone){
+                    // Only clone small same-origin JSON/text responses.
+                    // Cloning every fetch would buffer streaming chat replies
+                    // and media in memory before the size check could run.
+                    var ct = '';
+                    var len = -1;
+                    try{
+                      ct = (resp.headers.get('content-type') || '').toLowerCase();
+                      len = parseInt(resp.headers.get('content-length') || '-1', 10);
+                    }catch(e){}
+                    var sameOrigin = true;
+                    try{ sameOrigin = new URL(resp.url, location.href).origin === location.origin; }catch(e){}
+                    var smallText = ct.indexOf('json') >= 0 || ct.indexOf('text/') === 0;
+                    // Require a declared small length: chunked/streaming
+                    // responses (chat replies) have no content-length, and
+                    // cloning those would buffer the whole stream.
+                    if(resp && resp.ok && resp.clone && sameOrigin && smallText && len >= 0 && len <= 400000){
                       resp.clone().text().then(function(t){
                         var o = __museQuotaExtract(t);
                         if(o) __museQuotaPost(o);
@@ -89,6 +108,18 @@ public enum QuotaProbeHelper {
               try{
                 this.addEventListener('load', function(){
                   try{
+                    // Same limits as fetch: same-origin, small JSON/text only.
+                    // Check headers before touching responseText.
+                    var ct = '';
+                    var len = -1;
+                    try{
+                      ct = (this.getResponseHeader('content-type') || '').toLowerCase();
+                      len = parseInt(this.getResponseHeader('content-length') || '-1', 10);
+                    }catch(e){}
+                    var sameOrigin = true;
+                    try{ sameOrigin = new URL(this.responseURL || this.__museQuotaUrl, location.href).origin === location.origin; }catch(e){}
+                    var smallText = ct.indexOf('json') >= 0 || ct.indexOf('text/') === 0;
+                    if(!sameOrigin || !smallText || len < 0 || len > 400000) return;
                     var t = this.responseText;
                     if(typeof t === 'string'){
                       var o = __museQuotaExtract(t);
@@ -105,12 +136,16 @@ public enum QuotaProbeHelper {
         """
     }
 
-    /// On-demand active probe. Tries, in order: storage scan, DOM usage text,
-    /// then Next.js server-action discovery + POST (settings-dialog style).
+    /// On-demand active probe. Tries, in order: storage scan, then Next.js
+    /// server-action discovery + POST (settings-dialog style). Whole-page
+    /// DOM text is deliberately not scanned: chat content mentioning a
+    /// percentage would be mistaken for weekly quota.
     /// Posts at most one result; silence means "not checked".
     public static func buildActiveProbeScript() -> String {
         """
         (function(){try{
+          var host = (location.hostname || '').toLowerCase();
+          if(host !== 'muse.ai' && host.slice(-8) !== '.muse.ai') return;
           \(extractorJS)
           // 1) Storage scan (some builds cache subscription state locally).
           try{
@@ -124,21 +159,7 @@ public enum QuotaProbeHelper {
               }
             }
           }catch(e){}
-          // 2) DOM text scan for rendered usage (zh/en), e.g. "已用 12%" / "12% used".
-          try{
-            var bodyText = (document.body && document.body.innerText) || '';
-            var m = bodyText.match(/(?:已用|used)\\s*(\\d{1,3})\\s*%/i)
-                 || bodyText.match(/(\\d{1,3})\\s*%\\s*(?:used|已用)/i);
-            if(m){
-              var pct = parseInt(m[1], 10);
-              if(pct >= 0 && pct <= 100){
-                __museQuotaPost({percentUsed: pct, resetsAtMs: 0, topupBalance: -1,
-                  quotaStatus: '', tier: '', usageLabel: '', topupLabel: ''});
-                return;
-              }
-            }
-          }catch(e){}
-          // 3) Server-action discovery: find fetchSubscriptionAction ID in chunks, then POST.
+          // 2) Server-action discovery: find fetchSubscriptionAction ID in chunks, then POST.
           var cachedId = '';
           try{ cachedId = window.__museQuotaActionId || ''; }catch(e){}
           function postAction(id){
@@ -238,8 +259,9 @@ public enum QuotaProbeHelper {
                   if(text === lastSent) return;
                   lastSent = text;
                   if(window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.museSelection){
+                    // Send the selection verbatim, untruncated.
                     window.webkit.messageHandlers.museSelection.postMessage(
-                      JSON.stringify({text: text.substring(0, 20000)}));
+                      JSON.stringify({text: text}));
                   }
                 }catch(e){}
               }, 180);

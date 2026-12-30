@@ -216,11 +216,22 @@ final class WebViewPoolManager: NSObject {
         registry.peek(accountId)?.webView.reload()
     }
 
-    /// Actively probes weekly quota in an existing session (no-op if none).
-    func probeQuota(accountId: Int64) {
+    /// Actively probes weekly quota in an existing session.
+    /// Reports success only once the script was injected into a finished
+    /// muse.ai page without error, so the caller does not start its
+    /// cooldown for a probe that never ran (e.g. cold-start page still
+    /// loading, where injection would land in a provisional document and
+    /// be discarded by the pending navigation).
+    func probeQuota(accountId: Int64, completion: @escaping (Bool) -> Void) {
         guard let wv = registry.peek(accountId)?.webView,
-              MuseUrlHelper.isMusePage(wv.url?.absoluteString) else { return }
-        wv.evaluateJavaScript(QuotaProbeHelper.buildActiveProbeScript(), completionHandler: nil)
+              !wv.isLoading,
+              MuseUrlHelper.isMusePage(wv.url?.absoluteString) else {
+            completion(false)
+            return
+        }
+        wv.evaluateJavaScript(QuotaProbeHelper.buildActiveProbeScript()) { _, error in
+            completion(error == nil)
+        }
     }
 
     /// Rebuilds the account's `WKWebView` cleanly while preserving isolated cookies/storage,

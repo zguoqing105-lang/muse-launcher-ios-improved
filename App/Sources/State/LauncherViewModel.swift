@@ -75,6 +75,7 @@ final class LauncherViewModel: ObservableObject {
     @Published var selectedWebText: String = ""
     @Published var copyToastVisible: Bool = false
     private var lastQuotaProbeAt: [Int64: Date] = [:]
+    private var quotaProbeInFlight: Set<Int64> = []
     private var quotaRefreshTask: Task<Void, Never>?
 
     var palette: ThemePalette { ThemePalette(isDark: isDarkMode) }
@@ -178,14 +179,34 @@ final class LauncherViewModel: ObservableObject {
     /// Probes quota at most every 5 minutes per account; only existing sessions.
     func probeQuotaIfStale(accountId: Int64, force: Bool = false) {
         guard accounts.first(where: { $0.id == accountId })?.logged == true else { return }
-        let now = Date()
-        if !force, let last = lastQuotaProbeAt[accountId], now.timeIntervalSince(last) < 300 { return }
-        lastQuotaProbeAt[accountId] = now
+        if !force, let last = lastQuotaProbeAt[accountId], Date().timeIntervalSince(last) < 300 { return }
+        guard !quotaProbeInFlight.contains(accountId) else { return }
+        quotaProbeInFlight.insert(accountId)
         // Slight delay so SPA data/network settles after navigation/switch.
+        // Only start the cooldown once the probe script was actually injected;
+        // a cold-start page that is still loading gets one retry instead of
+        // being locked out for 5 minutes with no result.
         Task { @MainActor [weak self] in
+            defer { self?.quotaProbeInFlight.remove(accountId) }
             try? await Task.sleep(nanoseconds: 1_500_000_000)
+            guard !Task.isCancelled, let self else { return }
+            if await self.injectQuotaProbe(accountId: accountId) {
+                self.lastQuotaProbeAt[accountId] = Date()
+                return
+            }
+            try? await Task.sleep(nanoseconds: 4_000_000_000)
             guard !Task.isCancelled else { return }
-            self?.webPool.probeQuota(accountId: accountId)
+            if await self.injectQuotaProbe(accountId: accountId) {
+                self.lastQuotaProbeAt[accountId] = Date()
+            }
+        }
+    }
+
+    private func injectQuotaProbe(accountId: Int64) async -> Bool {
+        await withCheckedContinuation { continuation in
+            webPool.probeQuota(accountId: accountId) { injected in
+                continuation.resume(returning: injected)
+            }
         }
     }
 
@@ -209,9 +230,11 @@ final class LauncherViewModel: ObservableObject {
     }
 
     func copySelectedWebText() {
-        let text = selectedWebText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
-        UIPasteboard.general.string = text
+        // Copy verbatim (keep leading/trailing whitespace and indentation);
+        // only reject an all-whitespace selection.
+        guard !selectedWebText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        UIPasteboard.general.string = selectedWebText
+        selectedWebText = ""
         copyToastVisible = true
         Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: 1_600_000_000)
