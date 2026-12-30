@@ -71,6 +71,8 @@ final class LauncherViewModel: ObservableObject {
     @Published var updateMessage: String?
     /// Per-account quota from active/passive probing (ordinary accounts included).
     @Published var quotaByAccount: [Int64: MergedPoolStore.PoolMemberStats] = [:]
+    /// Last quota-probe diagnostic stage per account (shown in health sheet).
+    @Published var quotaDiagByAccount: [Int64: String] = [:]
     /// Currently selected web text on the active account (copy-button fallback).
     @Published var selectedWebText: String = ""
     @Published var copyToastVisible: Bool = false
@@ -179,7 +181,8 @@ final class LauncherViewModel: ObservableObject {
     /// Probes quota at most every 5 minutes per account; only existing sessions.
     func probeQuotaIfStale(accountId: Int64, force: Bool = false) {
         guard accounts.first(where: { $0.id == accountId })?.logged == true else { return }
-        if !force, let last = lastQuotaProbeAt[accountId], Date().timeIntervalSince(last) < 300 { return }
+        let cooldown: TimeInterval = quotaByAccount[accountId] == nil ? 60 : 300
+        if !force, let last = lastQuotaProbeAt[accountId], Date().timeIntervalSince(last) < cooldown { return }
         guard !quotaProbeInFlight.contains(accountId) else { return }
         quotaProbeInFlight.insert(accountId)
         // Slight delay so SPA data/network settles after navigation/switch.
@@ -195,6 +198,12 @@ final class LauncherViewModel: ObservableObject {
                 return
             }
             try? await Task.sleep(nanoseconds: 4_000_000_000)
+            guard !Task.isCancelled else { return }
+            if await self.injectQuotaProbe(accountId: accountId) {
+                self.lastQuotaProbeAt[accountId] = Date()
+                return
+            }
+            try? await Task.sleep(nanoseconds: 10_000_000_000)
             guard !Task.isCancelled else { return }
             if await self.injectQuotaProbe(accountId: accountId) {
                 self.lastQuotaProbeAt[accountId] = Date()
@@ -897,6 +906,10 @@ extension LauncherViewModel: WebViewPoolDelegate {
         if let idx = accounts.firstIndex(where: { $0.id == accountId }) {
             accounts[idx].logged = logged
         }
+        if logged, !wasLogged {
+            lastQuotaProbeAt.removeValue(forKey: accountId)
+            probeQuotaIfStale(accountId: accountId, force: true)
+        }
         // Only notify on a real logged-in -> logged-out transition observed this session,
         // never for accounts that simply start out signed out.
         if notificationsEnabled, wasLogged, !logged, !isViewingAccount(accountId) {
@@ -1020,8 +1033,12 @@ extension LauncherViewModel: WebViewPoolDelegate {
 
     func webPool(_ pool: WebViewPoolManager, didReceiveQuota rawJson: String, for accountId: Int64) {
         guard let data = rawJson.data(using: .utf8),
-              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let pctRaw = obj["percentUsed"] as? NSNumber else { return }
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
+        if let diag = obj["diag"] as? String {
+            quotaDiagByAccount[accountId] = diag
+            return
+        }
+        guard let pctRaw = obj["percentUsed"] as? NSNumber else { return }
         let pct = pctRaw.intValue
         guard pct >= 0, pct <= 100 else { return }
         var stats = quotaByAccount[accountId] ?? MergedPoolStore.PoolMemberStats()

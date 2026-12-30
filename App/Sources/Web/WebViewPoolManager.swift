@@ -223,8 +223,10 @@ final class WebViewPoolManager: NSObject {
     /// loading, where injection would land in a provisional document and
     /// be discarded by the pending navigation).
     func probeQuota(accountId: Int64, completion: @escaping (Bool) -> Void) {
+        // Note: do not gate on !isLoading — the SPA can report loading for a
+        // long time, which starved every probe. evaluateJavaScript + fetch
+        // work during load; the VM retries if injection lands too early.
         guard let wv = registry.peek(accountId)?.webView,
-              !wv.isLoading,
               MuseUrlHelper.isMusePage(wv.url?.absoluteString) else {
             completion(false)
             return

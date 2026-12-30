@@ -39,6 +39,13 @@ public enum QuotaProbeHelper {
         };
       }catch(e){ return null; }
     }
+    function __museQuotaDiag(stage, detail){
+      try{
+        if(window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.museQuota){
+          window.webkit.messageHandlers.museQuota.postMessage(JSON.stringify({diag: stage + (detail ? (':' + detail) : '')}));
+        }
+      }catch(e){}
+    }
     function __museQuotaPost(obj){
       try{
         if(obj && window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.museQuota){
@@ -79,15 +86,42 @@ public enum QuotaProbeHelper {
                     }catch(e){}
                     var sameOrigin = true;
                     try{ sameOrigin = new URL(resp.url, location.href).origin === location.origin; }catch(e){}
-                    var smallText = ct.indexOf('json') >= 0 || ct.indexOf('text/') === 0;
-                    // Require a declared small length: chunked/streaming
-                    // responses (chat replies) have no content-length, and
-                    // cloning those would buffer the whole stream.
-                    if(resp && resp.ok && resp.clone && sameOrigin && smallText && len >= 0 && len <= 400000){
-                      resp.clone().text().then(function(t){
-                        var o = __museQuotaExtract(t);
-                        if(o) __museQuotaPost(o);
-                      }).catch(function(){});
+                    // Subscription replies are text/x-component, usually
+                    // chunked with NO content-length, so requiring a declared
+                    // length (previous version) filtered out every real reply.
+                    // Instead: clone and stream-read with a hard 400KB cap,
+                    // cancelling the clone past the cap. The original response
+                    // is untouched; chat streams (event-stream) are skipped.
+                    var smallText = ct.indexOf('json') >= 0 || ct.indexOf('x-component') >= 0 || ct.indexOf('text/plain') === 0;
+                    if(resp && resp.ok && resp.clone && sameOrigin && smallText && (len < 0 || len <= 400000)){
+                      var clone = resp.clone();
+                      if(clone.body && clone.body.getReader){
+                        var reader = clone.body.getReader();
+                        var chunks = []; var total = 0;
+                        var pump = function(){
+                          reader.read().then(function(r){
+                            if(r.done){
+                              try{
+                                var t = new TextDecoder().decode(
+                                  chunks.reduce(function(a,c){ var n=new Uint8Array(a.length+c.length); n.set(a); n.set(c,a.length); return n; }, new Uint8Array(0)));
+                                var o = __museQuotaExtract(t);
+                                if(o) __museQuotaPost(o);
+                              }catch(e){}
+                              return;
+                            }
+                            total += r.value.length;
+                            if(total > 400000){ try{ reader.cancel(); }catch(e){} return; }
+                            chunks.push(r.value);
+                            pump();
+                          }).catch(function(){});
+                        };
+                        pump();
+                      } else {
+                        clone.text().then(function(t){
+                          var o = __museQuotaExtract(t);
+                          if(o) __museQuotaPost(o);
+                        }).catch(function(){});
+                      }
                     }
                   }catch(e){}
                 }).catch(function(){});
@@ -118,8 +152,8 @@ public enum QuotaProbeHelper {
                     }catch(e){}
                     var sameOrigin = true;
                     try{ sameOrigin = new URL(this.responseURL || this.__museQuotaUrl, location.href).origin === location.origin; }catch(e){}
-                    var smallText = ct.indexOf('json') >= 0 || ct.indexOf('text/') === 0;
-                    if(!sameOrigin || !smallText || len < 0 || len > 400000) return;
+                    var smallText = ct.indexOf('json') >= 0 || ct.indexOf('x-component') >= 0 || ct.indexOf('text/plain') === 0;
+                    if(!sameOrigin || !smallText || len > 400000) return;
                     var t = this.responseText;
                     if(typeof t === 'string'){
                       var o = __museQuotaExtract(t);
@@ -147,38 +181,135 @@ public enum QuotaProbeHelper {
           var host = (location.hostname || '').toLowerCase();
           if(host !== 'muse.ai' && host.slice(-8) !== '.muse.ai') return;
           \(extractorJS)
+          __museQuotaDiag('probe-start', location.pathname);
           // 1) Storage scan (some builds cache subscription state locally).
           try{
             var stores = [window.localStorage, window.sessionStorage];
             for(var s = 0; s < stores.length; s++){
               var st = stores[s]; if(!st) continue;
               for(var i = 0; i < Math.min(st.length, 200); i++){
-                var v = st.getItem(st.key(i));
-                var o = __museQuotaExtract(v || '');
-                if(o){ __museQuotaPost(o); return; }
+                var k = st.key(i);
+                if(k === '__museQuotaActionId') continue;
+                var o = __museQuotaExtract(st.getItem(k) || '');
+                if(o){ __museQuotaDiag('storage-hit'); __museQuotaPost(o); return; }
               }
             }
           }catch(e){}
-          // 2) Server-action discovery: find fetchSubscriptionAction ID in chunks, then POST.
-          var cachedId = '';
-          try{ cachedId = window.__museQuotaActionId || ''; }catch(e){}
+          // 2) Server action. Verified protocol (public captures): POST /
+          // with Next-Action header and body [{"includeAgreement":false}];
+          // body [] is rejected. Reply is text/x-component containing
+          // percentUsed/resetsAt. The action ID lives in the lazily loaded
+          // Settings chunk, NOT in the initial page scripts, so discovery
+          // must follow chunk references level by level.
           function postAction(id){
-            return fetch(location.pathname || '/', {
-              method: 'POST',
-              credentials: 'include',
-              headers: {
-                'Next-Action': id,
-                'Content-Type': 'text/plain;charset=UTF-8'
-              },
-              body: '[]'
-            }).then(function(r){ return r.ok ? r.text() : ''; })
-              .then(function(t){
-                var o = __museQuotaExtract(t || '');
-                if(o){ try{ window.__museQuotaActionId = id; }catch(e){} __museQuotaPost(o); return true; }
+            var bodies = ['[{"includeAgreement":false}]', '[]'];
+            function attempt(n){
+              return fetch('/', {
+                method: 'POST',
+                credentials: 'include',
+                headers: {
+                  'Next-Action': id,
+                  'Content-Type': 'text/plain;charset=UTF-8',
+                  'Accept': 'text/x-component'
+                },
+                body: bodies[n]
+              }).then(function(r){
+                return r.text().then(function(t){ return {status: r.status, text: t || ''}; });
+              }).then(function(res){
+                var o = __museQuotaExtract(res.text);
+                __museQuotaDiag('post', res.status + (o ? '-ok' : '-noquota'));
+                if(o){
+                  try{ window.__museQuotaActionId = id; localStorage.setItem('__museQuotaActionId', id); }catch(e){}
+                  __museQuotaPost(o);
+                  return true;
+                }
+                if(n + 1 < bodies.length && res.status >= 400 && res.status < 500) return attempt(n + 1);
                 return false;
-              }).catch(function(){ return false; });
+              }).catch(function(e){ __museQuotaDiag('post-error', String(e).slice(0, 60)); return false; });
+            }
+            return attempt(0);
           }
-          function discover(){
+          function findActionId(t){
+            // Precise: createServerReference("<hex>", ..., "fetchSubscriptionAction")
+            var m = t.match(/createServerReference\\(\\s*"([a-f0-9]{40,})"[\\s\\S]{0,200}?"fetchSubscriptionAction"/);
+            if(m) return m[1];
+            // Loose fallback: hex id near the exact export name, excluding Plans.
+            var pos = 0;
+            while(true){
+              pos = t.indexOf('fetchSubscriptionAction', pos);
+              if(pos < 0) return '';
+              var around = t.substring(Math.max(0, pos - 500), pos + 60);
+              var ids = around.match(/[a-f0-9]{40,}/g);
+              if(ids && ids.length) return ids[ids.length - 1];
+              pos += 10;
+            }
+          }
+          function chunkUrlsIn(t, base){
+            var out = [];
+            var re = /_next\\/static\\/[A-Za-z0-9_\\/.%-]+\\.js/g;
+            var m;
+            while((m = re.exec(t)) !== null && out.length < 64){
+              out.push(location.origin + '/' + m[0]);
+            }
+            // Loader rows list bare chunk paths like static/chunks/xxx.js
+            var re2 = /static\\/chunks\\/[A-Za-z0-9_\\/.%-]+\\.js/g;
+            while((m = re2.exec(t)) !== null && out.length < 64){
+              out.push(location.origin + '/_next/' + m[0]);
+            }
+            return out;
+          }
+          var seen = {};
+          var fetched = 0;
+          function discover(levelUrls, level){
+            var urls = [];
+            for(var i = 0; i < levelUrls.length; i++){
+              var u = levelUrls[i];
+              if(u && !seen[u] && fetched + urls.length < 96){ seen[u] = true; urls.push(u); }
+            }
+            if(!urls.length){ __museQuotaDiag('discover-exhausted', 'level' + level); return; }
+            var idx = 0;
+            var nextLevel = [];
+            function nextBatch(){
+              if(idx >= urls.length){
+                __museQuotaDiag('discover-level-done', level + '/' + fetched);
+                if(level < 3 && nextLevel.length) discover(nextLevel, level + 1);
+                else __museQuotaDiag('discover-failed');
+                return;
+              }
+              var batch = urls.slice(idx, idx + 8);
+              idx += 8;
+              fetched += batch.length;
+              Promise.all(batch.map(function(u){
+                return fetch(u, {credentials: 'omit'})
+                  .then(function(r){ return r.ok ? r.text() : ''; })
+                  .catch(function(){ return ''; });
+              })).then(function(texts){
+                for(var k = 0; k < texts.length; k++){
+                  var t = texts[k] || '';
+                  if(!t) continue;
+                  if(t.indexOf('fetchSubscriptionAction') >= 0){
+                    var id = findActionId(t);
+                    if(id){
+                      __museQuotaDiag('discover-found', 'level' + level);
+                      postAction(id).then(function(ok){ if(!ok) nextBatch(); });
+                      return;
+                    }
+                  }
+                  // Prioritize chunks that reference Settings (lazy loader),
+                  // then any other referenced chunks.
+                  var refs = chunkUrlsIn(t);
+                  if(t.indexOf('Settings') >= 0){
+                    nextLevel = refs.concat(nextLevel);
+                  } else {
+                    nextLevel = nextLevel.concat(refs);
+                  }
+                }
+                nextBatch();
+              }).catch(function(){ nextBatch(); });
+            }
+            nextBatch();
+          }
+          function startDiscovery(){
             var urls = [];
             try{
               var scripts = document.querySelectorAll('script[src]');
@@ -192,40 +323,22 @@ public enum QuotaProbeHelper {
                 if(href.indexOf('_next/static') >= 0 && href.indexOf('.js') >= 0) urls.push(href);
               }
             }catch(e){}
-            urls = urls.slice(0, 48);
-            var idx = 0;
-            function nextBatch(){
-              if(idx >= urls.length) return;
-              var batch = urls.slice(idx, idx + 8);
-              idx += 8;
-              Promise.all(batch.map(function(u){
-                return fetch(u, {credentials: 'omit'})
-                  .then(function(r){ return r.ok ? r.text() : ''; })
-                  .catch(function(){ return ''; });
-              })).then(function(texts){
-                for(var k = 0; k < texts.length; k++){
-                  var t = texts[k] || '';
-                  var pos = t.indexOf('fetchSubscription');
-                  if(pos >= 0){
-                    var around = t.substring(Math.max(0, pos - 400), pos + 400);
-                    var idm = around.match(/[a-f0-9]{40,}/);
-                    if(idm){
-                      postAction(idm[0]).then(function(ok){ if(!ok) nextBatch(); });
-                      return;
-                    }
-                  }
-                }
-                nextBatch();
-              }).catch(function(){});
-            }
-            nextBatch();
+            __museQuotaDiag('discover-start', String(urls.length));
+            discover(urls.slice(0, 64), 0);
           }
+          var cachedId = '';
+          try{ cachedId = window.__museQuotaActionId || localStorage.getItem('__museQuotaActionId') || ''; }catch(e){}
           if(cachedId){
-            postAction(cachedId).then(function(ok){ if(!ok) discover(); });
+            postAction(cachedId).then(function(ok){
+              if(!ok){
+                try{ localStorage.removeItem('__museQuotaActionId'); }catch(e){}
+                startDiscovery();
+              }
+            });
           } else {
-            discover();
+            startDiscovery();
           }
-        }catch(e){}})();
+        }catch(e){ try{ __museQuotaDiag('probe-error', String(e).slice(0, 60)); }catch(_){} }})();
         """
     }
 

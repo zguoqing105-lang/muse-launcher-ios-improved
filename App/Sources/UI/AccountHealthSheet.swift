@@ -222,6 +222,9 @@ struct AccountHealthSheet: View {
                     infoRow(icon: "gauge.with.needle", text: l10n.quotaUnknownLabel)
                 }
 
+                if let diag = vm.quotaDiagByAccount[acct.id] {
+                    infoRow(icon: "stethoscope", text: (l10n.zh ? "额度探测: " : "Quota probe: ") + diag)
+                }
                 infoRow(
                     icon: health.hasProxy ? "network" : "wifi",
                     text: health.hasProxy ? l10n.proxyConfiguredLabel : l10n.proxySystemLabel
